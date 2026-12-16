@@ -166,4 +166,13 @@ fn offline_cpu() {
         engine.recognize(&blank, &cancel),
         Err(Error::Cancelled)
     ));
+
+    // Drop a recognizer after its worker pool has processed real images,
+    // then create another without unloading the process-wide native runtime.
+    drop(engine);
+    let mut reopened = Ocr::load(Path::new(ASSETS)).expect("Reopen local OCR");
+    let words = reopened
+        .recognize(&fixture("terminal-light", 1), &Cancel::default())
+        .unwrap();
+    assert!(words.iter().any(|word| word.text == "statsu"));
 }

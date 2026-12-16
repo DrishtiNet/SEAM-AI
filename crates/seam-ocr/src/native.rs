@@ -1,7 +1,10 @@
 //! Minimal Tesseract 5 C ABI. One private handle per worker; no CLI or file-based recognition.
 use super::Error;
 use libloading::Library;
-use std::ffi::{c_char, c_int, c_void, CStr};
+use std::{
+    ffi::{c_char, c_int, c_void, CStr},
+    sync::LazyLock,
+};
 
 pub(super) type Handle = *mut c_void;
 pub(super) type CancelFn = unsafe extern "C" fn(Handle, c_int) -> bool;
@@ -16,7 +19,7 @@ macro_rules! binding {
             $(pub(super) $name: unsafe extern "C" fn($($arg),*) $(-> $ret)?,)+
         }
         impl Native {
-            pub(super) fn load() -> Result<Self, Error> {
+            fn open() -> Result<Self, Error> {
                 let lib = system_library()?;
                 // SAFETY: a trusted system installation of the v5 ABI is a prerequisite.
                 unsafe {
@@ -59,6 +62,16 @@ binding! {
     TessResultIteratorNext(Handle, c_int) -> c_int;
     TessResultIteratorDelete(Handle);
     TessDeleteText(*mut c_char);
+}
+
+// Keep the dynamic runtime loaded for the process lifetime. Builds of Tesseract
+// may start OpenMP workers that outlive an individual recognizer; unloading the
+// shared library on Ocr::drop can leave those workers running unmapped code.
+// Each Ocr still deletes its own handle. This cache holds no frame or OCR result.
+static NATIVE: LazyLock<Result<Native, Error>> = LazyLock::new(Native::open);
+
+pub(super) fn runtime() -> Result<&'static Native, Error> {
+    NATIVE.as_ref().map_err(|_| Error::Runtime)
 }
 
 // Never load libraries from the screenshot, a working directory or a model directory.

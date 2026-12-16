@@ -71,7 +71,7 @@ fn model(data_dir: &Path) -> Result<Vec<u8>, Error> {
 }
 
 pub struct Ocr {
-    api: Native,
+    api: &'static Native,
     handle: Handle,
     pub load_time: Duration,
 }
@@ -96,7 +96,7 @@ impl Ocr {
     pub fn load(data_dir: &Path) -> Result<Self, Error> {
         let start = Instant::now();
         let bytes = model(data_dir)?;
-        let api = Native::load()?;
+        let api = native::runtime()?;
         // SAFETY: Init5 copies the verified bytes before returning. No disk search
         // for a dictionary, ambient tessdata fallback, or external model process.
         unsafe {
@@ -137,7 +137,7 @@ impl Ocr {
             return Ok(Vec::new());
         };
         check(cancel)?;
-        let api = &self.api;
+        let api = self.api;
         // SAFETY: width == stride for this packed, 8-bit plane. Each allocation
         // has one release. Monitor only borrows cancel for the synchronous call.
         unsafe {
@@ -172,7 +172,7 @@ impl Ocr {
     }
 
     fn words(&self, frame: &Frame, pixels: &Pixels, cancel: &Cancel) -> Result<Vec<Word>, Error> {
-        let api = &self.api;
+        let api = self.api;
         let mut words = Vec::new();
         let mut bytes = 0;
         // SAFETY: the result iterator owns the page iterator and is deleted

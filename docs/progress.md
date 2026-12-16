@@ -1,6 +1,6 @@
 # Seam · implementation ledger
 
-**16 December 2026 · feat/seam-mvp · private review only.** The repository had issues #1–16 but no starting commit. This checkout is independent of the default branch. No issues have been closed. See the [setup and exact commands](../README.md), [desktop exercise](demo.md), [privacy and timing protocol](verification.md) and [offline OCR requirements](ocr.md).
+**16 December 2026 · feat/seam-mvp · source review; no release.** The repository had issues #1–16 but no starting commit. The feature branch is separate from the approved empty main base. No issues have been closed. See the [setup and exact commands](../README.md), [desktop exercise](demo.md), [privacy and timing protocol](verification.md) and [offline OCR requirements](ocr.md).
 
 ## Resume here
 
@@ -30,7 +30,7 @@ The first unverified step is the real shell, shortcut and consent flow on an iso
 | #13 | Apple silicon app bundle built; local model and license hashes validated. Real loader passed from a read-only copy of the staged resources in a path with spaces. | Clean offline profile, other packages, OS prerequisites, complete dependency/redistribution review. |
 | #14 | Monotonic request timing, post-render acknowledgement, separate output approval wait and write elapsed, [CSV validator](../scripts/evidence.py). | **Unmeasured** end to end on all three tasks. No pass against the strict 1,500 ms target. |
 | #15 | Restricted app capabilities, no updater/analytics flow, isolated OCR network denial, synthetic marker scanner and [OS procedures](verification.md). | **Inconclusive** until independent process/traffic and post-restart storage checks. No claim of zero attempts, bytes or retained data. |
-| #16 | [Demo guide](demo.md), two inputs per workflow plus reference TSVs and a repeatable operator checklist. | Independent run, checks against real outputs and sign-off. Not published. |
+| #16 | [Demo guide](demo.md), two inputs per workflow plus reference TSVs and a repeatable operator checklist. | Independent run, checks against real outputs and sign-off. No verified demo release. |
 
 ## What ran
 
@@ -71,6 +71,10 @@ The separate [routing regression set](../crates/seam-core/tests/heldout.rs) uses
 ## Hosted CI follow-up
 
 The initial Windows x64 job ([`153262810675`](https://github.com/DrishtiNet/SEAM-AI/actions/runs/49751205324/job/153262810675)) reached the native bridge build and failed: the SDK’s C++/WinRT headers pulled in the experimental coroutine header with `/std:c++17`, which MSVC rejects with STL1011. The Windows bridge now selects `/std:c++20` for standard coroutine support. This changes the build mode only; the C ABI, permissions and capture behavior are unchanged. Rerun hosted Windows packaging before marking it build-verified. Runtime permission and capture checks still need real hardware.
+
+The initial Ubuntu x86_64 job ([`153262810251`](https://github.com/DrishtiNet/SEAM-AI/actions/runs/49751205324/job/153262810251)) logged all 24 corpus timings, then exited with SIGSEGV. To avoid unloading the OCR library while its runtime workers may still be alive, Seam shares one process-lifetime native library handle. Each OCR engine still deletes its own Tesseract handle and clears its recognition buffers. A missing or incompatible native library requires restarting Seam after installation. The corpus now explicitly destroys and reopens an engine and checks OCR again. This passed on Apple silicon with the test process's network denied. Debian/Tesseract 5.5.0 preserved the library mapping even after dlclose, so it did not reproduce the Ubuntu/Tesseract 5.3.4 failure; hosted Ubuntu remains the decisive check.
+
+On Apple silicon, feature revision `6a98df8` built and passed the synthetic suite and verified packaged resource loading from a read-only path containing spaces. The isolated executable stayed alive through an idle smoke check, but the sandbox did not confirm normal window registration or graceful Quit. No shortcut, real capture, clipboard or permission checks were attempted.
 
 ## Review notes and limits
 
