@@ -1,0 +1,8 @@
+* text=auto eol=lf
+*.traineddata binary
+*.png binary
+*.ico binary
+*.icns binary
+*.pdf binary
+*.eml -text whitespace=cr-at-eol
+*.tsv -text whitespace=-blank-at-eol

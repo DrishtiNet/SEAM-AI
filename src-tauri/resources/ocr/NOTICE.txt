@@ -1,0 +1,10 @@
+Tesseract tessdata_fast English LSTM + embedded word, punctuation and number dictionaries
+Source: https://github.com/tesseract-ocr/tessdata_fast/tree/87416418657359cb625c412a48b6e1d6d41c29bd
+Revision: 87416418657359cb625c412a48b6e1d6d41c29bd
+Artifact: eng.traineddata (unmodified, 4113088 bytes)
+Git blob: bbef4675053b5b468cdb477053e28b1c698ba08e
+SHA-256: 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+License: Apache-2.0 (see accompanying LICENSE)
+Build preparation: python3 tools/prepare_ocr.py --source PATH
+Build verification: python3 tools/prepare_ocr.py
+The Tesseract 5 native CPU runtime is a separate offline system prerequisite.

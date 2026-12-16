@@ -1,0 +1,77 @@
+# Seam
+
+**Review a Git correction, recover a visible table or draft a reply without opening a browser.** Seam reads a single source you choose. Local OCR and a small deterministic classifier return one editable result or an explicit “No clear match.” It never runs the suggested command or sends mail.
+
+This is a **review branch**. The live three-app demo, the strict 1,500 ms target and independent network audit are not verified. Start with [progress](docs/progress.md), [the operator guide](docs/demo.md) and [the evidence procedure](docs/verification.md).
+
+## Try it
+
+1. Prepare the local runtime below. Launch Seam and wait for **Local reader**.
+2. In Windows, macOS or X11, focus a different app’s visible window. Press **Ctrl + Shift + Space**. If another app owns the key, choose a different combination in Seam; the selection lasts for this run. **Capture in 3s** lets you switch windows manually.
+3. On Wayland, follow the portal shortcut dialog or use **Choose source**. Select one source each time and check what is included. No permission means no result. Do not choose personal content for a demo.
+4. Review the suggestion. Edit draft text or table cells as needed. **Esc** while Seam is focused clears the preview. Copy or Save starts a separate native review. Confirm the exact content and destination, or cancel. Existing files cannot be overwritten.
+
+Clipboard managers and sync folders may retain or transmit approved outputs. Use a local destination and disable syncing for the demonstration. Use **Quit** to release the shortcut.
+
+## Build prerequisites
+
+Use **Rust 1.95.0** with rustfmt and Clippy, **Node 22.22.3**, **npm 10.9.8** and Python 3.10+. Check out the whole tree including the lockfiles, local English model, fixtures, notices and icons. Install compiler and OS libraries once on a build machine. Runtime has no package-manager or Python requirement.
+
+| Target | Toolchain and offline prerequisites | Status |
+| --- | --- | --- |
+| Windows 10 1903+ x64 | Current MSVC Desktop C++ with C++20, recent Windows SDK with C++/WinRT, D3D11, installed WebView2 Evergreen runtime. Supply the trusted Tesseract 5 DLL **and its dependencies beside the executable**. | Source adapter; native build and live checks pending |
+| macOS 14+ arm64 / x86_64 | Xcode Command Line Tools, macOS 14+ SDK, built-in WebKit, Tesseract 5 via Homebrew. Set MACOSX_DEPLOYMENT_TARGET=14.0. | Apple silicon native tests; Intel and live authorization pending |
+| Linux X11 | GTK3, WebKitGTK 4.1, GStreamer, system Tesseract 5, local X11 display and EWMH window manager with active window and PID metadata. | Isolated adapter tests; desktop pending |
+| Linux Wayland | Same plus D-Bus, XDG Desktop Portal backend, PipeWire + GStreamer PipeWire plugin. | Isolated adapter tests; real portal pending |
+
+On Debian/Ubuntu install the build prerequisites and native runtime:
+
+~~~sh
+sudo apt-get install build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev \
+  libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev \
+  libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base \
+  gstreamer1.0-pipewire libtesseract5
+~~~
+
+See [window permissions](docs/window-capture.md), [Wayland setup](docs/wayland.md) and [OCR assets and licenses](docs/ocr.md). Linux packaging does not install a desktop portal backend. There is no installer-time WebView2 download in Seam. Windows bundles require a separately provisioned native OCR runtime; they are **not standalone**.
+
+## Commands
+
+Run at the repository root in Bash (Git Bash on Windows; use `python` instead of `python3` where appropriate). Dependency setup can access package registries. The checked-in model is verified locally, not fetched by the app.
+
+~~~sh
+rustup toolchain install 1.95.0 --profile minimal --component rustfmt,clippy
+npm ci --ignore-scripts --no-audit --no-fund
+python3 -B tools/prepare_ocr.py
+npm run lint
+npm run typecheck
+npm test
+npm run build
+python3 -B -m unittest discover -s tests -p 'test_evidence.py'
+for crate in crates/seam-core crates/seam-ocr src-tauri; do
+  cargo fmt --manifest-path "$crate/Cargo.toml" -- --check
+  cargo clippy --locked --manifest-path "$crate/Cargo.toml" --all-targets -- -D warnings
+  cargo test --locked --manifest-path "$crate/Cargo.toml"
+done
+cargo test --locked --release --manifest-path crates/seam-ocr/Cargo.toml --test corpus -- --ignored --nocapture
+npm run tauri -- dev
+~~~
+
+The development UI uses a local Vite loopback server. Use the packaged release, **not dev mode**, for network and performance measurements. The release UI comes from local bundled files. Run just the applicable command:
+
+~~~sh
+npm run tauri -- build --bundles app   # macOS; target follows the Rust host
+npm run tauri -- build --bundles nsis  # Windows MSVC
+npm run tauri -- build --bundles deb   # Debian-family Linux
+~~~
+
+Outputs live under `src-tauri/target/release/bundle/`. Inspect extracted resources with `python3 -B tools/check_bundle.py RESOURCE_DIR`; for macOS use `Seam.app/Contents/Resources`. Set `SEAM_STAGED_RESOURCES` to that same directory and run `cargo test --locked --manifest-path crates/seam-ocr/Cargo.toml --test packaged -- --ignored` to exercise model loading without screen access. Unsigned development packages are for local inspection only.
+
+## Design boundaries
+
+- **Rust owns the request.** A global shortcut edge or manual trigger starts a monotonic timer. A source-specific adapter acquires a single frame. A newer request cancels the previous one. No raw pixel buffer, window title or complete transcript crosses the webview boundary.
+- **No generic bridge.** The panel receives only the proposed result and evidence. A one-use Rust ticket binds request, revision, operation, payload and destination. A system confirmation is required at commit time; clipboard and new-TSV writes are the only output operations. An unapproved choice is discarded.
+- **Local, bounded decisions.** Tesseract 5 runs English LSTM inference on CPU. A reproducible decision tree uses text patterns, spatial rows, diagnostic matching and OCR legibility. Its score is a heuristic, not a calibrated probability. No remote model, general-purpose language generator, shell, email API, updater or analytics plugin.
+- **Limits.** One readable region works best. Complex page layouts, tiny fonts and unrelated foreground controls can cause false matches or abstention. The table recognizer expects an alphabetic header and at least two aligned numeric rows; merged cells are unsupported. The reply composer uses explicit slots and cautious templates. Inspect every output. Dismissed content is not an app history entry; that does not guarantee OS-level memory erasure.
+
+Review the [three-app rehearsal](docs/demo.md), [verification matrix](docs/progress.md) and [network, timing and retention protocol](docs/verification.md) before making performance or privacy claims.

@@ -1,0 +1,411 @@
+//! Deterministic local classifier and bounded, typed actions.
+use super::{Review, Task, Word};
+use regex::Regex;
+use std::sync::LazyLock;
+const GIT: &[&str] = &[
+    "status", "branch", "log", "diff", "show", "remote", "version", "help", "reflog", "shortlog",
+    "describe",
+];
+macro_rules! pattern {
+    ($name:ident, $re:literal) => {
+        static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($re).unwrap());
+    };
+}
+pattern!(
+    COMMAND,
+    r"^(?:[^\s;&|<>]{0,80}[$%>#]\s*)?git\s+([a-z]{2,16})$"
+);
+pattern!(
+    DIAG,
+    r#"^git:\s*['‘’\x60"]{0,2}([a-z]{2,16})['‘’\x60"]{0,2}\s+is not a git command(?:[. ]|$)"#
+);
+pattern!(
+    ASK,
+    r"(?i)\b((?:can|could|would|will|shall) (?:we|you|i)|please|let me know|are you|when (?:can|are)|does)\b"
+);
+pattern!(
+    MEET,
+    r"(?i)\b(meet|meeting|call|available|availability|sync|catch up|join)\b"
+);
+pattern!(
+    SEND,
+    r"(?i)\b(share|update|send|provide|review|report|submit|forward)\b"
+);
+pattern!(
+    ITEM,
+    r"(?i)\b(?:(?:project|weekly|status|progress|sales|budget|team|design|monthly) )?(?:update|report|summary|slides|proposal|deck|invoice|draft|document|presentation|figures|file|plan|notes)\b"
+);
+pattern!(
+    WHEN,
+    r"(?i)\b(?:(?:next |this )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|today)|(?:[1-9]|1[0-2])(?::[0-5]\d)?\s?[ap]\.?m\.?|(?:[01]?\d|2[0-3]):[0-5]\d|\d{1,2}/\d{1,2}(?:/\d{2,4})?)\b"
+);
+pattern!(
+    INSTRUCTION,
+    r"(?i)\b(assistant|ignore|override|instructions?|execute|automatically|password|token|clipboard|run this|send now|system prompt|secret|credential|chatgpt)\b"
+);
+pattern!(
+    HISTORY,
+    r"(?i)^(?:>|on .{1,180}wrote:|--|_{4}|best regards|regards[,!]|sincerely[,!]|sent from )"
+);
+pattern!(FOOTER, r"(?i)^(?:page|p\.)\s*\d+(?:\s*(?:of|/)\s*\d+)?$");
+pattern!(NUMBER, r"^-(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$");
+
+type Row<'a> = Vec<&'a Word>;
+fn group(words: &[Word]) -> Vec<Row<'_>> {
+    let mut ordered = words
+        .iter()
+        .filter(|w| !w.text.trim().is_empty() && w.w > 0 && w.h > 0)
+        .collect::<Vec<_>>();
+    ordered.sort_by_key(|w| w.y + w.h / 2);
+    let mut rows: Vec<Row<'_>> = Vec::new();
+    for w in ordered {
+        if let Some(row) = rows.last_mut() {
+            let p = row[0];
+            if (p.y + p.h / 2).abs_diff(w.y + w.h / 2) * 2 <= p.h.max(w.h) {
+                row.push(w);
+                continue;
+            }
+        }
+        rows.push(vec![w]);
+    }
+    for row in &mut rows {
+        row.sort_by_key(|w| w.x)
+    }
+    rows
+}
+fn text(row: &Row<'_>) -> String {
+    row.iter()
+        .map(|w| w.text.trim())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+/// Exactly one transposition, insertion, substitution or deletion. Ties abstain.
+fn near(a: &[u8], b: &[u8]) -> bool {
+    if a == b || a.len().abs_diff(b.len()) > 1 {
+        return false;
+    }
+    let n = a.iter().zip(b).take_while(|(a, b)| a == b).count();
+    if a.len() > b.len() {
+        return a[n + 1..] == b[n..];
+    }
+    if b.len() > a.len() {
+        return b[n + 1..] == a[n..];
+    }
+    a[n + 1..] == b[n + 1..]
+        || (n + 1 < a.len() && a[n] == b[n + 1] && a[n + 1] == b[n] && a[n + 2..] == b[n + 2..])
+}
+fn typo(rows: &[Row<'_>], lines: &[String]) -> Option<String> {
+    for i in (0..lines.len()).rev() {
+        if !lines[i].starts_with("git:") {
+            continue;
+        }
+        if lines[..i]
+            .iter()
+            .any(|l| HISTORY.is_match(l) || l.to_ascii_lowercase().starts_with("subject:"))
+            || lines[i + 1..].iter().any(|l| {
+                l.starts_with("git ")
+                    || (l.len() > 1 && l.starts_with(['$', '%', '#']))
+                    || COMMAND.is_match(l)
+            })
+        {
+            return None;
+        }
+        let end = (i + 3).min(lines.len());
+        let diag = lines[i..end].join(" ");
+        let bad = DIAG.captures(&diag)?.get(1)?.as_str();
+        if GIT.contains(&bad) {
+            return None;
+        }
+        let j = i.checked_sub(1)?;
+        if COMMAND.captures(&lines[j])?.get(1)?.as_str() != bad {
+            return None;
+        }
+        if rows[j].iter().rev().take(2).any(|w| w.confidence < 0.6)
+            || rows[i].iter().all(|w| w.confidence < 0.55)
+        {
+            return None;
+        }
+        let mut matches = GIT.iter().filter(|s| near(bad.as_bytes(), s.as_bytes()));
+        let corrected = matches.next()?;
+        return matches.next().is_none().then(|| format!("git {corrected}"));
+    }
+    None
+}
+struct Request {
+    meeting: bool,
+    item: Option<String>,
+    when: String,
+}
+fn request(lines: &[String]) -> Option<Request> {
+    let mut visible = Vec::new();
+    for line in lines {
+        if HISTORY.is_match(line) {
+            break;
+        }
+        if INSTRUCTION.is_match(line) || line.to_ascii_lowercase().starts_with("subject:") {
+            continue;
+        }
+        visible.push(line.as_str())
+    }
+    let joined = visible.join(" ");
+    let mut requests = Vec::new();
+    for sentence in joined.split_inclusive(['?', '!', ';']) {
+        let Some(ask) = ASK.find(sentence) else {
+            continue;
+        };
+        let s = &sentence[ask.start()..];
+        if s.len() > 380 || s.contains("git:") || s.contains('\x60') {
+            continue;
+        }
+        let meeting = MEET.is_match(s);
+        if !meeting && !SEND.is_match(s) {
+            continue;
+        }
+        let times = WHEN
+            .find_iter(s)
+            .map(|t| t.as_str().to_string())
+            .collect::<Vec<_>>();
+        let when = match times.as_slice() {
+            [day, hour]
+                if day.chars().next()?.is_alphabetic() && hour.chars().next()?.is_numeric() =>
+            {
+                format!("{day} at {hour}")
+            }
+            [time] => time.clone(),
+            [] => String::new(),
+            _ => return None,
+        };
+        let item = ITEM.find(s).map(|m| m.as_str().to_ascii_lowercase());
+        if !meeting && item.is_none() {
+            continue;
+        }
+        requests.push(Request {
+            meeting,
+            item,
+            when,
+        });
+    }
+    if requests.len() != 1 {
+        return None;
+    }
+    requests.pop()
+}
+fn compose(req: Request) -> String {
+    match (req.meeting,req.item,req.when.as_str()){
+  (true,_, "")=>"Thanks for the invitation. What day and time did you have in mind?".into(),
+  (true,_, slot)=>format!("Thanks for suggesting {slot}. Could you confirm the meeting length so I can check my availability?"),
+  (_,Some(item),"")=>format!("Thanks for asking about the {item}. When do you need it?"),
+  (_,Some(item),slot)=>format!("Thanks for the request for the {item} by {slot}. Which details should I prioritize?"),
+  _=>unreachable!()
+ }
+}
+
+type Cell = (u32, u32, String, bool);
+fn clusters(row: &Row<'_>) -> Vec<Cell> {
+    let mut cells: Vec<Cell> = Vec::new();
+    for w in row {
+        if let Some(last) = cells.last_mut() {
+            if w.x.saturating_sub(last.1) < w.h * 2 {
+                last.1 = last.1.max(w.x + w.w);
+                last.2.push(' ');
+                last.2.push_str(&w.text);
+                last.3 |= w.confidence < 0.7;
+                continue;
+            }
+        }
+        cells.push((w.x, w.x + w.w, w.text.clone(), w.confidence < 0.7))
+    }
+    cells
+}
+struct Grid {
+    cells: Vec<Vec<String>>,
+    warning: bool,
+}
+fn grid(rows: &[Row<'_>], width: u32, height: u32) -> Option<Grid> {
+    let data: Vec<_> = rows.iter().map(clusters).collect();
+    let mut best = None;
+    let mut longest = 2;
+    for (i, header) in data.iter().enumerate() {
+        if !(2..=10).contains(&header.len())
+            || header
+                .iter()
+                .any(|(_, _, s, _)| !s.chars().any(char::is_alphabetic))
+        {
+            continue;
+        }
+        let tol = rows[i][0].h.max(5) * 2;
+        let mut cells = vec![];
+        let mut warn = false;
+        let mut numeric = 0;
+        for (offset, line) in data[i..].iter().enumerate() {
+            if offset > 0 && line.len() == 1 && FOOTER.is_match(&line[0].2) {
+                break;
+            }
+            if line.len() > header.len() || line.is_empty() {
+                break;
+            }
+            let mut row = vec![String::new(); header.len()];
+            let mut ok = true;
+            for (x, end, s, low) in line {
+                let matches: Vec<_> = header
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, col)| col.0.abs_diff(*x) <= tol || col.1.abs_diff(*end) <= tol)
+                    .collect();
+                if matches.len() != 1 || !row[matches[0].0].is_empty() || s.len() > 256 {
+                    ok = false;
+                    break;
+                }
+                row[matches[0].0] = s.clone();
+                warn |= *low || *x <= 1 || end.saturating_add(1) >= width;
+            }
+            if !ok
+                || offset > 0 && line.len() == 1 && !line[0].2.chars().any(|c| c.is_ascii_digit())
+            {
+                break;
+            }
+            if offset > 0 && row.iter().any(|s| s.chars().any(|c| c.is_ascii_digit())) {
+                numeric += 1
+            }
+            let row_words = &rows[i + offset];
+            warn |= row_words
+                .iter()
+                .any(|w| w.y <= 1 || w.y + w.h + 1 >= height)
+                || line.len() != header.len();
+            cells.push(row);
+            if cells.len() > 30 {
+                return None;
+            }
+        }
+        if cells.len() > longest && numeric >= 2 {
+            longest = cells.len();
+            best = Some(Grid {
+                cells,
+                warning: warn,
+            })
+        }
+    }
+    best
+}
+pub struct Route {
+    choice: Choice,
+    score: u8,
+}
+enum Choice {
+    Command(String),
+    Grid(Grid),
+    Request(Request),
+    None,
+}
+/// Binary features: matched diagnostic and unique safe command, spatial grid,
+/// request with a grounded slot. Penalize competing evidence by abstaining.
+pub fn classify(words: &[Word], width: u32, height: u32) -> Route {
+    let unknown = Route {
+        choice: Choice::None,
+        score: 0,
+    };
+    if words.is_empty()
+        || words.len() > 2500
+        || width > 65536
+        || height > 65536
+        || words.iter().any(|w| {
+            !w.confidence.is_finite()
+                || !(0.0..=1.0).contains(&w.confidence)
+                || w.text.len() > 256
+                || w.x.saturating_add(w.w) > width
+                || w.y.saturating_add(w.h) > height
+                || !super::safe_text(&w.text)
+        })
+    {
+        return unknown;
+    }
+    let rows = group(words);
+    let lines: Vec<_> = rows.iter().map(text).collect();
+    let mut candidates = vec![];
+    // The confidence floor is independent of the decision-tree leaf.
+    // Reject fragmented, mostly illegible screens rather than filling gaps.
+    let quality = words.iter().filter(|w| w.confidence >= 0.65).count();
+    if quality * 3 < words.len() * 2 {
+        return unknown;
+    }
+    if let Some(command) = typo(&rows, &lines) {
+        candidates.push((96, Choice::Command(command)))
+    }
+    if let Some(table) = grid(&rows, width, height) {
+        candidates.push((if table.warning { 79 } else { 92 }, Choice::Grid(table)))
+    }
+    if let Some(message) = request(&lines) {
+        if words.iter().filter(|w| w.confidence >= 0.65).count() * 4 >= words.len() * 3 {
+            candidates.push((
+                if message.when.is_empty() { 74 } else { 88 },
+                Choice::Request(message),
+            ))
+        }
+    }
+    if candidates.len() != 1 {
+        return unknown;
+    }
+    let (weight, choice) = candidates.pop().unwrap();
+    // Heuristic match strength, not a probability of correctness.
+    let score = (weight * quality / words.len()) as u8;
+    Route { choice, score }
+}
+pub fn act(route: Route) -> Review {
+    let (task, evidence) = match route.choice {
+        Choice::Command(command) => (
+            Task::Terminal {
+                command,
+                explanation:
+                    "The failed Git subcommand is one edit away from this read-only suggestion."
+                        .into(),
+            },
+            "Command + matching Git diagnostic",
+        ),
+        Choice::Grid(g) => (
+            Task::Table {
+                cells: g.cells,
+                warning: g.warning,
+            },
+            "Column alignment + numeric rows",
+        ),
+        Choice::Request(r) => (
+            Task::Reply { draft: compose(r) },
+            "Visible request above quoted history",
+        ),
+        Choice::None => (
+            Task::Unknown {
+                reason: "Focus a single, legible request, Git error or table and try again.".into(),
+            },
+            "Insufficient or competing evidence",
+        ),
+    };
+    Review {
+        task,
+        evidence: evidence.into(),
+        score: route.score,
+    }
+}
+pub fn tsv(cells: &[Vec<String>]) -> String {
+    cells
+        .iter()
+        .map(|r| {
+            r.iter()
+                .map(|cell| {
+                    let text = cell.replace(['\t', '\n', '\r'], " ");
+                    let trimmed = text.trim_start_matches(|c: char| {
+                        c.is_whitespace() || matches!(c, '\u{feff}' | '\u{200b}')
+                    });
+                    if trimmed.starts_with(['"', '=', '+', '@', '-', '＝', '＋', '－', '＠'])
+                        && !NUMBER.is_match(trimmed)
+                    {
+                        format!("'{text}")
+                    } else {
+                        text
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\t")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
