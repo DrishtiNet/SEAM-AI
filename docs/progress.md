@@ -2,9 +2,15 @@
 
 **16 December 2026 · feat/seam-mvp · source review; no release.** The repository had issues #1–16 but no starting commit. The feature branch is separate from the approved empty main base. No issues have been closed. See the [setup and exact commands](../README.md), [desktop exercise](demo.md), [privacy and timing protocol](verification.md) and [offline OCR requirements](ocr.md).
 
+## Updates after PR #17 merged
+
+- [PR #17](https://github.com/DrishtiNet/SEAM-AI/pull/17) merged to `main` at `6a4dd74`. All three hosted review builds passed on [run 49753223478](https://github.com/DrishtiNet/SEAM-AI/actions/runs/49753223478). The hosted OCR corpus ran on Ubuntu; macOS and Windows skipped that step.
+- A locally sealed, non-distributable Apple silicon copy launched on the owner's Mac. The synthetic PDF capture did not complete; there was a target-window error in one attempt and a system shortcut overlay in another. The timed capture and native Quit still need verification.
+- In the classifier follow-up, 31 of 33 fixed synthetic scenarios passed on `6a4dd74`. The PowerShell prompt and OCR-separated marker changes raise that to 33 of 33, including 12 abstention controls. Six new regression tests and all 13 previous core tests passed. These are cloud synthetic inputs, not native capture or end-to-end evidence. Issues #8 and #10 remain open.
+
 ## Resume here
 
-The first unverified step is the real shell, shortcut and consent flow on an isolated test Mac. The build was authorized for **synthetic tests only**. The app has not been launched on a personal screen, and no real clipboard, user directory, mail client, OS permission or network configuration was modified. Do not grant access or run the live exercise until authorized.
+The first unverified step is a successful capture, shortcut and consent flow on an isolated test Mac with synthetic documents. The owner can exercise that flow explicitly; do not grant permissions or capture a desktop on the owner's behalf. The evidence below the update is the original review ledger.
 
 1. Use the exact package, a disposable account and a synthetic desktop. Check offline prerequisites and native app launch, Quit, conflict remapping, first denial, grant, revocation, focus and repeated presses. Check an expired preview can no longer write. Repeat after restart.
 2. Provision a Windows x64 host and Linux X11 and Wayland sessions. Run the committed workflow or README commands. Report all build, permission, DPI and shortcut failures by OS. Test Intel macOS separately. Never count a missing runner as a pass.

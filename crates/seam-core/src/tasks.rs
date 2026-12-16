@@ -11,10 +11,17 @@ macro_rules! pattern {
         static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($re).unwrap());
     };
 }
+// Recognize only a single shell prompt before the command. PowerShell drive
+// paths and a separated user@host marker can contain whitespace after OCR.
 pattern!(
-    COMMAND,
-    r"^(?:[^\s;&|<>]{0,80}[$%>#]\s*)?git\s+([a-z]{2,16})$"
+    PROMPT,
+    r#"^(?:PS[ \t]+[A-Za-z]:\\[^[:cntrl:]"*/:<>?|\x60;&]{0,80}>|[A-Za-z0-9_.-]{1,40}@[A-Za-z0-9_.-]{1,40}[ \t]+[$%]|[^\s;&|<>]{0,80}[$%>#])[ \t]*"#
 );
+pattern!(COMMAND, r"^git\s+([a-z]{2,16})$");
+
+fn prompt_body(line: &str) -> Option<&str> {
+    PROMPT.find(line).map(|prompt| &line[prompt.end()..])
+}
 pattern!(
     DIAG,
     r#"^git:\s*['‘’\x60"]{0,2}([a-z]{2,16})['‘’\x60"]{0,2}\s+is not a git command(?:[. ]|$)"#
@@ -105,7 +112,7 @@ fn typo(rows: &[Row<'_>], lines: &[String]) -> Option<String> {
             || lines[i + 1..].iter().any(|l| {
                 l.starts_with("git ")
                     || (l.len() > 1 && l.starts_with(['$', '%', '#']))
-                    || COMMAND.is_match(l)
+                    || prompt_body(l).is_some_and(|body| !body.is_empty())
             })
         {
             return None;
@@ -117,7 +124,13 @@ fn typo(rows: &[Row<'_>], lines: &[String]) -> Option<String> {
             return None;
         }
         let j = i.checked_sub(1)?;
-        if COMMAND.captures(&lines[j])?.get(1)?.as_str() != bad {
+        let line = &lines[j];
+        if COMMAND
+            .captures(prompt_body(line).unwrap_or(line))?
+            .get(1)?
+            .as_str()
+            != bad
+        {
             return None;
         }
         if rows[j].iter().rev().take(2).any(|w| w.confidence < 0.6)
