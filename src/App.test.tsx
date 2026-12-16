@@ -107,7 +107,7 @@ describe("Review panel", () => {
 		expect(screen.queryByText(/private path/)).toBeNull();
 	});
 
-	it("shows configured shortcut presets and keeps manual capture available", () => {
+	it("uses an immediate shortcut instead of a desktop capture countdown", () => {
 		const shortcut = screen.getByRole("combobox", {
 			name: "Shortcut",
 		}) as HTMLSelectElement;
@@ -115,7 +115,14 @@ describe("Review panel", () => {
 		expect(Array.from(shortcut.options, (option) => option.value)).toEqual(
 			config.shortcuts,
 		);
-		fireEvent.click(screen.getByRole("button", { name: "Capture in 3s" }));
+		expect(screen.queryByRole("button", { name: "Capture in 3s" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Choose source." })).toBeNull();
+		expect(calls).not.toHaveBeenCalledWith("manual");
+	});
+
+	it("keeps the authorized Wayland source picker", () => {
+		act(() => send("settings-updated", { ...config, portal: true }));
+		fireEvent.click(screen.getByRole("button", { name: "Choose source." }));
 		expect(calls).toHaveBeenCalledWith("manual");
 	});
 

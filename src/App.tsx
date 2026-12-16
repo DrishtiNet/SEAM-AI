@@ -25,7 +25,7 @@ type Times = {
 	render: number;
 	total: number;
 };
-type Phase = "idle" | "waiting" | "switch" | "review" | "error";
+type Phase = "idle" | "waiting" | "review" | "error";
 const problem = {
 	denied:
 		"Capture was denied. Check Screen Recording or your system’s sharing permissions, then retry.",
@@ -257,12 +257,13 @@ export function App() {
 		let active = true;
 		const off = [
 			listen<Config>("settings-updated", (e) => setCfg(e.payload)),
-			listen<[number, boolean]>("waiting", ({ payload: [id, delayed] }) => {
+			listen("backgrounded", dismiss),
+			listen<[number, boolean]>("waiting", ({ payload: [id] }) => {
 				if (id <= current.current) return;
 				current.current = id;
 				setRequestId(id);
 				reset();
-				setPhase(delayed ? "switch" : "waiting");
+				setPhase("waiting");
 			}),
 			listen<[number, Review]>("review", ({ payload: [id, result] }) => {
 				if (id !== current.current || id <= cleared.current) return;
@@ -383,7 +384,7 @@ export function App() {
 			}
 		}
 	}
-	const waiting = phase === "waiting" || phase === "switch";
+	const waiting = phase === "waiting";
 	const canWrite = !!kind && kind !== "unknown";
 	return (
 		<main>
@@ -451,20 +452,16 @@ export function App() {
 								<h1>
 									{phase === "error"
 										? "Try another capture"
-										: phase === "switch"
-											? "Switch windows now"
-											: waiting
-												? "Reading…"
-												: "One window at a time."}
+										: waiting
+											? "Reading…"
+											: "One window at a time."}
 								</h1>
 								<p>
-									{phase === "switch"
-										? "Focus the target within three seconds."
-										: waiting
-											? "Reading the chosen source locally. In Seam, Esc cancels."
-											: cfg?.portal
-												? "Choose one source in the system picker."
-												: "Focus a Git error, a PDF table or an email, then press the shortcut to review a suggestion."}
+									{waiting
+										? "Reading the chosen source locally. In Seam, Esc cancels."
+										: cfg?.portal
+											? "Choose one source in the system picker."
+											: "Focus a Git error, a PDF table or an email, then press the shortcut to review a suggestion."}
 								</p>
 							</div>
 							{!waiting && <Motif />}
@@ -503,8 +500,8 @@ export function App() {
 											))}
 										</select>
 										<small id={`${keyId}-help`}>
-											If the shortcut opens another app, choose a different one
-											or use Capture in 3s.
+											If the shortcut opens another app, choose a different
+											preset.
 										</small>
 									</>
 								)}
@@ -556,16 +553,16 @@ export function App() {
 								{kind === "table" ? "Copy TSV…" : "Copy…"}
 							</button>
 						</div>
-					) : (
+					) : cfg?.portal ? (
 						<button
 							className="primary"
 							type="button"
-							disabled={cfg?.readiness !== "ready"}
+							disabled={cfg.readiness !== "ready"}
 							onClick={() => void invoke("manual")}
 						>
-							{cfg?.portal ? "Choose source…" : "Capture in 3s"}
+							Choose source.
 						</button>
-					))}
+					) : null)}
 			</footer>
 		</main>
 	);

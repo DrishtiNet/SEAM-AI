@@ -59,7 +59,10 @@ pattern!(
 // Keep periods inside tokens such as 3.15, p.m., and email addresses.
 pattern!(SENTENCE_END, r"[?!;]|\.\s+");
 pattern!(FOOTER, r"(?i)^(?:page|p\.)\s*\d+(?:\s*(?:of|/)\s*\d+)?$");
-pattern!(NUMBER, r"^-(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$");
+pattern!(
+    AMOUNT,
+    r"^-?(?:(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?|\.[0-9]+)$"
+);
 
 type Row<'a> = Vec<&'a Word>;
 fn group(words: &[Word]) -> Vec<Row<'_>> {
@@ -238,6 +241,61 @@ struct Grid {
     cells: Vec<Vec<String>>,
     warning: bool,
 }
+fn header_edge(cell: &Cell, column: &Cell, tolerance: u32) -> bool {
+    column.0.abs_diff(cell.0) <= tolerance || column.1.abs_diff(cell.1) <= tolerance
+}
+
+/// A trailing numeric column may put its data against the right edge while
+/// its heading is left-aligned. Use it only when multiple contiguous data rows
+/// agree on the edge and the other cells match their existing header anchors.
+fn trailing_amount_edge(rows: &[Vec<Cell>], header: &[Cell], tolerance: u32) -> Option<u32> {
+    let last = header.len().checked_sub(1)?;
+    let left = header.get(last)?.0;
+    let gap = left.checked_sub(header.get(last.checked_sub(1)?)?.0)?;
+    if gap <= tolerance.saturating_mul(2) {
+        return None;
+    }
+    let limit = left.saturating_add(gap);
+    let edge_tolerance = (tolerance / 3).max(4);
+    let mut edge: Option<u32> = None;
+    let mut count = 0;
+    for line in rows.iter().take(30) {
+        if !(2..=header.len()).contains(&line.len()) {
+            break;
+        }
+        let (tail, other) = line.split_last()?;
+        let mut used = 0u16;
+        for cell in other {
+            let mut hits = header[..last]
+                .iter()
+                .enumerate()
+                .filter(|(_, column)| header_edge(cell, column, tolerance));
+            let Some((index, _)) = hits.next() else {
+                return (count >= 2).then_some(edge).flatten();
+            };
+            if hits.next().is_some() || used & (1 << index) != 0 {
+                return (count >= 2).then_some(edge).flatten();
+            }
+            used |= 1 << index;
+        }
+        if header
+            .iter()
+            .any(|column| header_edge(tail, column, tolerance))
+        {
+            continue;
+        }
+        if tail.0 <= left || tail.1 > limit || !AMOUNT.is_match(&tail.2) {
+            break;
+        }
+        if edge.is_some_and(|p| p.abs_diff(tail.1) > edge_tolerance) {
+            return None;
+        }
+        edge.get_or_insert(tail.1);
+        count += 1;
+    }
+    (count >= 2).then_some(edge).flatten()
+}
+
 fn grid(rows: &[Row<'_>], width: u32, height: u32) -> Option<Grid> {
     let data: Vec<_> = rows.iter().map(clusters).collect();
     let mut best = None;
@@ -251,6 +309,7 @@ fn grid(rows: &[Row<'_>], width: u32, height: u32) -> Option<Grid> {
             continue;
         }
         let tol = rows[i][0].h.max(5) * 2;
+        let right_edge = trailing_amount_edge(&data[i + 1..], header, tol);
         let mut cells = vec![];
         let mut warn = false;
         let mut numeric = 0;
@@ -265,12 +324,28 @@ fn grid(rows: &[Row<'_>], width: u32, height: u32) -> Option<Grid> {
             }
             let mut row = vec![String::new(); header.len()];
             let mut ok = true;
-            for (x, end, s, low) in line {
-                let matches: Vec<_> = header
+            for (position, cell) in line.iter().enumerate() {
+                let (x, end, s, low) = cell;
+                let mut matches: Vec<_> = header
                     .iter()
                     .enumerate()
-                    .filter(|(_, col)| col.0.abs_diff(*x) <= tol || col.1.abs_diff(*end) <= tol)
+                    .filter(|(_, col)| header_edge(cell, col, tol))
                     .collect();
+                let last = header.len() - 1;
+                let far_edge = header[last]
+                    .0
+                    .saturating_add(header[last].0 - header[last - 1].0);
+                if matches.is_empty()
+                    && offset > 0
+                    && position == line.len() - 1
+                    && *x > header[last].0
+                    && *end <= far_edge
+                    && right_edge.is_some_and(|edge| edge.abs_diff(*end) <= (tol / 3).max(4))
+                    && AMOUNT.is_match(s)
+                {
+                    matches.push((last, &header[last]));
+                    warn = true;
+                }
                 if matches.len() != 1 || !row[matches[0].0].is_empty() || s.len() > 256 {
                     ok = false;
                     break;
@@ -416,7 +491,7 @@ pub fn tsv(cells: &[Vec<String>]) -> String {
                         c.is_whitespace() || matches!(c, '\u{feff}' | '\u{200b}')
                     });
                     if trimmed.starts_with(['"', '=', '+', '@', '-', '＝', '＋', '－', '＠'])
-                        && !NUMBER.is_match(trimmed)
+                        && !(trimmed.starts_with('-') && AMOUNT.is_match(trimmed))
                     {
                         format!("'{text}")
                     } else {
