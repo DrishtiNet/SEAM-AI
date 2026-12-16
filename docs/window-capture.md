@@ -43,6 +43,18 @@ by the capture bridge. [ScreenCaptureKit](https://developer.apple.com/documentat
 is scoped to one desktop-independent window, using the filter's point-to-pixel
 scale rather than assuming that all monitors are Retina.
 
+macOS uses letter-based shortcut presets, starting with **Ctrl + Shift + J**.
+These presets avoid Space, which [Siri can use](https://support.apple.com/en-asia/102650), without changing system settings.
+If registration fails, Seam tries the next preset. A registered key can still
+be intercepted by macOS or another app: choose another preset or click
+**Capture in 3s**, then focus the desired window before the timer ends.
+
+If capture fails, report the displayed `mac-…` stage and whether you used the
+shortcut or timer. Diagnostics identify only the failed stage; they never
+include a window identifier, app title, path, image or OCR output. The app does
+not change source if a stage fails. Native behavior of the new presets must
+still be verified on hardware.
+
 ## Checks to run
 
 The platform-neutral mapping tests use synthetic bytes:

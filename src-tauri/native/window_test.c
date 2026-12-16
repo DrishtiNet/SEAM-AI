@@ -14,6 +14,17 @@ ASSERT(sizeof(SeamRequest)==3*sizeof(void *),"request struct");
 ASSERT(SEAM_OK==0 && SEAM_DENIED==1 && SEAM_UNSUPPORTED==2 &&
        SEAM_UNAVAILABLE==3 && SEAM_CANCELLED==4 && SEAM_FAILED==5 && SEAM_PROMPT==6,
        "status protocol mismatch");
+ASSERT(SEAM_MAC_FOREGROUND==10 &&
+       SEAM_MAC_VISIBLE_WINDOW==11 &&
+       SEAM_MAC_WINDOW_CHANGED==12 &&
+       SEAM_MAC_LIST_TIMEOUT==13 &&
+       SEAM_MAC_NOT_LISTED==14 &&
+       SEAM_MAC_SIZE==15 &&
+       SEAM_MAC_FRAME_TIMEOUT==16 &&
+       SEAM_MAC_FRAME_MISSING==17 &&
+       SEAM_MAC_FRAME_FORMAT==18 &&
+       SEAM_MAC_FRAME_UNREADABLE==19,
+       "macOS diagnostic status protocol mismatch");
 int main(void) {
     assert(seam_valid_size(1, 1));
     assert(seam_valid_size(4096, 4096));

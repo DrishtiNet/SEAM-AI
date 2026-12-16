@@ -25,7 +25,8 @@ vi.mock("@tauri-apps/api/event", () => ({
 	},
 }));
 const config = {
-	shortcut: "Ctrl+Shift+Space",
+	shortcut: "Ctrl+Shift+J",
+	shortcuts: ["Ctrl+Shift+J", "Ctrl+Shift+K", "Ctrl+Shift+L"],
 	scope: "Focused window",
 	portal: false,
 	readiness: "ready",
@@ -72,6 +73,38 @@ afterEach(() => {
 	events.clear();
 });
 describe("Review panel", () => {
+	it("shows configured shortcut presets and keeps manual capture available", () => {
+		const shortcut = screen.getByRole("combobox", {
+			name: "Shortcut",
+		}) as HTMLSelectElement;
+		expect(shortcut.value).toBe("Ctrl+Shift+J");
+		expect(Array.from(shortcut.options, (option) => option.value)).toEqual(
+			config.shortcuts,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Capture in 3s" }));
+		expect(calls).toHaveBeenCalledWith("manual");
+	});
+
+	it("renders only known macOS capture stages and keeps existing generic faults", () => {
+		act(() => {
+			send("waiting", [1, false]);
+			send("fault", [1, { mac_unavailable: "window_changed" }]);
+		});
+		expect(screen.getByText(/mac-window-changed/)).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "Copy…" })).toBeNull();
+		act(() => {
+			send("waiting", [2, true]);
+			send("fault", [2, { mac_unavailable: "<untrusted window title>" }]);
+		});
+		expect(screen.getByText(/The window could not be read/)).toBeTruthy();
+		expect(screen.queryByText(/untrusted window title/)).toBeNull();
+		act(() => {
+			send("waiting", [3, false]);
+			send("fault", [3, "unavailable"]);
+		});
+		expect(screen.getByText(/That window is not available/)).toBeTruthy();
+	});
+
 	it("requires deliberate action after render, not the trigger key", async () => {
 		result(1, terminal);
 		const button = screen.getByRole("button", {

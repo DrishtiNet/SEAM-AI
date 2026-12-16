@@ -9,7 +9,24 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub mod shortcut;
 pub mod tasks;
+
+/// In-memory macOS diagnostics. No source identity or capture content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MacCaptureStage {
+    Foreground,
+    VisibleWindow,
+    WindowChanged,
+    ListTimeout,
+    NotListed,
+    Size,
+    FrameTimeout,
+    FrameMissing,
+    FrameFormat,
+    FrameUnreadable,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -17,6 +34,7 @@ pub enum CaptureError {
     Denied,
     Unsupported,
     Unavailable,
+    MacUnavailable(MacCaptureStage),
     Cancelled,
     Failed,
 }
@@ -111,6 +129,7 @@ pub enum Fault {
     Denied,
     Unsupported,
     Unavailable,
+    MacUnavailable(MacCaptureStage),
     Cancelled,
     Failed,
     Model,
@@ -122,6 +141,7 @@ impl From<CaptureError> for Fault {
             CaptureError::Denied => Self::Denied,
             CaptureError::Unsupported => Self::Unsupported,
             CaptureError::Unavailable => Self::Unavailable,
+            CaptureError::MacUnavailable(stage) => Self::MacUnavailable(stage),
             CaptureError::Cancelled => Self::Cancelled,
             CaptureError::Failed => Self::Failed,
         }
