@@ -1,0 +1,2 @@
+$ git statsu
+git: 'statsu' is not a git command. See 'git --help'.

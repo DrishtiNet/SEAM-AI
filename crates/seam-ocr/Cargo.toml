@@ -1,0 +1,20 @@
+[package]
+name = "seam-ocr"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+libloading = "=0.8.9"
+sha2 = "=0.10.9"
+seam-core = { path = "../seam-core" }
+
+[dev-dependencies]
+png = "=0.17.16"
+
+# Keep build-time proc macros loadable with modern Apple linkers.
+[profile.release]
+strip = "none"
+
+[profile.release.build-override]
+debug = 1

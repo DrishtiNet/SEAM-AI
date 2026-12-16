@@ -1,0 +1,110 @@
+//! Minimal Tesseract 5 C ABI. One private handle per worker; no CLI or file-based recognition.
+use super::Error;
+use libloading::Library;
+use std::ffi::{c_char, c_int, c_void, CStr};
+
+pub(super) type Handle = *mut c_void;
+pub(super) type CancelFn = unsafe extern "C" fn(Handle, c_int) -> bool;
+
+// Bind only the in-process functions we use. Every symbol is required, and
+// the library outlives all pointers. Signatures follow include/tesseract/capi.h.
+macro_rules! binding {
+    ($($name:ident($($arg:ty),*) $(-> $ret:ty)?;)+) => {
+        #[allow(non_snake_case)]
+        pub(super) struct Native {
+            _library: Library,
+            $(pub(super) $name: unsafe extern "C" fn($($arg),*) $(-> $ret)?,)+
+        }
+        impl Native {
+            pub(super) fn load() -> Result<Self, Error> {
+                let lib = system_library()?;
+                // SAFETY: a trusted system installation of the v5 ABI is a prerequisite.
+                unsafe {
+                    let version = lib.get::<unsafe extern "C" fn() -> *const c_char>(b"TessVersion\0")
+                        .map_err(|_| Error::Runtime)?;
+                    let ver = version();
+                    if ver.is_null() || !CStr::from_ptr(ver).to_bytes().starts_with(b"5.") {
+                        return Err(Error::Runtime);
+                    }
+                    Ok(Self {
+                        $($name: *lib.get(concat!(stringify!($name), "\0").as_bytes())
+                              .map_err(|_| Error::Runtime)?,)+
+                        _library: lib,
+                    })
+                }
+            }
+        }
+    }
+}
+binding! {
+    TessBaseAPICreate() -> Handle;
+    TessBaseAPIDelete(Handle);
+    TessBaseAPIInit5(Handle, *const c_char, c_int, *const c_char, c_int, *mut *mut c_char,
+        c_int, *mut *mut c_char, *mut *mut c_char, usize, c_int) -> c_int;
+    TessBaseAPISetPageSegMode(Handle, c_int);
+    TessBaseAPISetImage(Handle, *const u8, c_int, c_int, c_int, c_int);
+    TessBaseAPISetSourceResolution(Handle, c_int);
+    TessBaseAPIRecognize(Handle, Handle) -> c_int;
+    TessBaseAPIGetIterator(Handle) -> Handle;
+    TessBaseAPIClear(Handle);
+    TessMonitorCreate() -> Handle;
+    TessMonitorSetCancelFunc(Handle, CancelFn);
+    TessMonitorSetCancelThis(Handle, Handle);
+    TessMonitorSetDeadlineMSecs(Handle, c_int);
+    TessMonitorDelete(Handle);
+    TessResultIteratorGetPageIterator(Handle) -> Handle;
+    TessPageIteratorBoundingBox(Handle, c_int, *mut c_int, *mut c_int, *mut c_int, *mut c_int) -> c_int;
+    TessResultIteratorGetUTF8Text(Handle, c_int) -> *mut c_char;
+    TessResultIteratorConfidence(Handle, c_int) -> f32;
+    TessResultIteratorNext(Handle, c_int) -> c_int;
+    TessResultIteratorDelete(Handle);
+    TessDeleteText(*mut c_char);
+}
+
+// Never load libraries from the screenshot, a working directory or a model directory.
+// Installers on Windows place their dependency closure beside the executable.
+#[cfg(windows)]
+fn system_library() -> Result<Library, Error> {
+    use libloading::os::windows::{
+        Library as WinLib, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
+    };
+    let exe = std::env::current_exe().map_err(|_| Error::Runtime)?;
+    let dir = exe.parent().ok_or(Error::Runtime)?;
+    for name in [
+        "tesseract55.dll",
+        "tesseract54.dll",
+        "tesseract53.dll",
+        "libtesseract-5.dll",
+        "tesseract.dll",
+    ] {
+        // SAFETY: dependencies are restricted to the install directory and System32.
+        let flags = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32;
+        if let Ok(lib) = unsafe { WinLib::load_with_flags(dir.join(name), flags) } {
+            return Ok(lib.into());
+        }
+    }
+    Err(Error::Runtime)
+}
+
+#[cfg(not(windows))]
+fn system_library() -> Result<Library, Error> {
+    #[cfg(target_os = "macos")]
+    let paths = [
+        "/opt/homebrew/opt/tesseract/lib/libtesseract.5.dylib",
+        "/usr/local/opt/tesseract/lib/libtesseract.5.dylib",
+    ];
+    #[cfg(not(target_os = "macos"))]
+    let paths = [
+        "/usr/lib/x86_64-linux-gnu/libtesseract.so.5",
+        "/usr/lib/aarch64-linux-gnu/libtesseract.so.5",
+        "/usr/lib64/libtesseract.so.5",
+        "/usr/lib/libtesseract.so.5",
+    ];
+    for path in paths {
+        // SAFETY: only known OS/Homebrew install paths containing the versioned ABI.
+        if let Ok(lib) = unsafe { Library::new(path) } {
+            return Ok(lib);
+        }
+    }
+    Err(Error::Runtime)
+}
