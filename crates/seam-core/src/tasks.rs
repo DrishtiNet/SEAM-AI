@@ -54,6 +54,8 @@ pattern!(
     HISTORY,
     r"(?i)^(?:>|on .{1,180}wrote:|--|_{4}|best regards|regards[,!]|sincerely[,!]|sent from )"
 );
+// Keep periods inside tokens such as 3.15, p.m., and email addresses.
+pattern!(SENTENCE_END, r"[?!;]|\.\s+");
 pattern!(FOOTER, r"(?i)^(?:page|p\.)\s*\d+(?:\s*(?:of|/)\s*\d+)?$");
 pattern!(NUMBER, r"^-(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$");
 
@@ -162,7 +164,7 @@ fn request(lines: &[String]) -> Option<Request> {
     }
     let joined = visible.join(" ");
     let mut requests = Vec::new();
-    for sentence in joined.split_inclusive(['?', '!', ';']) {
+    for sentence in SENTENCE_END.split(&joined) {
         let Some(ask) = ASK.find(sentence) else {
             continue;
         };
@@ -255,6 +257,8 @@ fn grid(rows: &[Row<'_>], width: u32, height: u32) -> Option<Grid> {
                 break;
             }
             if line.len() > header.len() || line.is_empty() {
+                // Unlike a recognized page footer, this boundary may truncate data.
+                warn |= offset > 0;
                 break;
             }
             let mut row = vec![String::new(); header.len()];
@@ -275,6 +279,7 @@ fn grid(rows: &[Row<'_>], width: u32, height: u32) -> Option<Grid> {
             if !ok
                 || offset > 0 && line.len() == 1 && !line[0].2.chars().any(|c| c.is_ascii_digit())
             {
+                warn |= offset > 0;
                 break;
             }
             if offset > 0 && row.iter().any(|s| s.chars().any(|c| c.is_ascii_digit())) {

@@ -9,6 +9,7 @@ type Config = {
 	portal: boolean;
 	readiness: "loading" | "ready" | "failed";
 	load_ms: number | null;
+	reader_problem?: string | null;
 };
 type Task =
 	| { kind: "terminal"; command: string; explanation: string }
@@ -39,6 +40,21 @@ const problem = {
 		"The local reader failed. Check Tesseract 5 and the packaged English model.",
 	timeout: "This preview expired. Capture again to start a fresh review.",
 };
+const readerProblems = {
+	windows_runtime:
+		"The local reader could not load. Place the trusted x64 Tesseract 5 DLL and its dependent DLLs beside Seam.exe, then restart Seam. Installing Tesseract on PATH alone will not work.",
+	runtime:
+		"The local reader could not load. Install the trusted Tesseract 5 runtime for your platform, then restart Seam.",
+	model_missing:
+		"The packaged English OCR model is missing. Repair or reinstall Seam from a trusted bundle.",
+	model_corrupt:
+		"The packaged English OCR model failed verification. Repair or reinstall Seam from a trusted bundle.",
+};
+function readerProblem(code?: string | null) {
+	return code && Object.hasOwn(readerProblems, code)
+		? readerProblems[code as keyof typeof readerProblems]
+		: problem.model;
+}
 const labels = {
 	reply: "Reply draft",
 	terminal: "Git correction",
@@ -479,7 +495,9 @@ export function App() {
 								)}
 							</div>
 						)}
-						{cfg?.readiness === "failed" && <p>{problem.model}</p>}
+						{cfg?.readiness === "failed" && (
+							<output>{readerProblem(cfg.reader_problem)}</output>
+						)}
 					</>
 				)}
 				{timing && (

@@ -5,7 +5,7 @@ mod platform;
 use arboard::Clipboard;
 use rfd::{FileDialog, MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
 use seam_core::{millis, tasks, Edit, Fault, Rejection, Session, Target, Times};
-use seam_ocr::Ocr;
+use seam_ocr::{Error as OcrError, Ocr};
 use serde::Serialize;
 use std::{
     fs::OpenOptions,
@@ -29,6 +29,7 @@ struct Settings {
     portal: bool,
     readiness: &'static str,
     load_ms: Option<u64>,
+    reader_problem: Option<&'static str>,
 }
 struct Engine {
     session: Mutex<Session>,
@@ -352,6 +353,7 @@ fn main() {
             portal: platform::wayland(),
             readiness: "loading",
             load_ms: None,
+            reader_problem: None,
         }),
         ocr: Mutex::new(None),
         clipboard: Mutex::new(None),
@@ -391,12 +393,25 @@ fn main() {
             let resource = app.path().resource_dir()?.join("resources/ocr");
             thread::spawn(move || {
                 let start = Instant::now();
-                let reader = Ocr::load(&resource).ok();
+                let (reader, reader_problem) = match Ocr::load(&resource) {
+                    Ok(reader) => (Some(reader), None),
+                    Err(error) => {
+                        let code = match error {
+                            OcrError::Runtime if cfg!(windows) => "windows_runtime",
+                            OcrError::Runtime => "runtime",
+                            OcrError::Missing => "model_missing",
+                            OcrError::Corrupt => "model_corrupt",
+                            _ => "initialization",
+                        };
+                        (None, Some(code))
+                    }
+                };
                 let ready = reader.is_some();
                 *engine.ocr.lock().unwrap() = reader;
                 let mut cfg = engine.settings.lock().unwrap();
                 cfg.load_ms = Some(millis(start.elapsed()));
                 cfg.readiness = if ready { "ready" } else { "failed" };
+                cfg.reader_problem = reader_problem;
                 let _ = handle.emit_to("main", "settings-updated", cfg.clone());
             });
             Ok(())

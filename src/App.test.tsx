@@ -73,6 +73,34 @@ afterEach(() => {
 	events.clear();
 });
 describe("Review panel", () => {
+	it("distinguishes Windows OCR runtime failure from a bad model", () => {
+		act(() =>
+			send("settings-updated", {
+				...config,
+				readiness: "failed",
+				reader_problem: "windows_runtime",
+			}),
+		);
+		expect(screen.getByText(/beside Seam.exe/)).toBeTruthy();
+		act(() =>
+			send("settings-updated", {
+				...config,
+				readiness: "failed",
+				reader_problem: "model_corrupt",
+			}),
+		);
+		expect(screen.getByText(/failed verification/)).toBeTruthy();
+		act(() =>
+			send("settings-updated", {
+				...config,
+				readiness: "failed",
+				reader_problem: "<private path>",
+			}),
+		);
+		expect(screen.getByText(/packaged English model/)).toBeTruthy();
+		expect(screen.queryByText(/private path/)).toBeNull();
+	});
+
 	it("shows configured shortcut presets and keeps manual capture available", () => {
 		const shortcut = screen.getByRole("combobox", {
 			name: "Shortcut",
