@@ -73,6 +73,12 @@ afterEach(() => {
 	events.clear();
 });
 describe("Review panel", () => {
+	it("minimizes without requesting a capture", () => {
+		fireEvent.click(screen.getByRole("button", { name: "Minimize" }));
+		expect(calls).toHaveBeenCalledWith("keep_in_background");
+		expect(calls).not.toHaveBeenCalledWith("manual");
+	});
+
 	it("distinguishes Windows OCR runtime failure from a bad model", () => {
 		act(() =>
 			send("settings-updated", {

@@ -74,6 +74,18 @@ fn remap(app: AppHandle, key: String) -> Result<(), &'static str> {
     configure(&app, &key)
 }
 #[tauri::command]
+fn keep_in_background(app: AppHandle) -> Result<(), &'static str> {
+    let engine = app.state::<Shared>();
+    if engine.confirming.load(Ordering::Acquire) {
+        return Err("Finish or cancel the confirmation first.");
+    }
+    app.get_webview_window("main")
+        .ok_or("Seam window is unavailable.")?
+        .minimize()
+        .map_err(|_| "Could not minimize Seam. Use your desktop's minimize control.")
+}
+
+#[tauri::command]
 fn quit(app: AppHandle) {
     app.state::<Shared>().session.lock().unwrap().clear();
     app.exit(0)
@@ -425,7 +437,15 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            settings, quit, manual, dismiss, presented, revise, confirm, remap
+            settings,
+            quit,
+            keep_in_background,
+            manual,
+            dismiss,
+            presented,
+            revise,
+            confirm,
+            remap
         ])
         .build(tauri::generate_context!())
         .expect("Seam could not start")

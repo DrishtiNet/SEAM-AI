@@ -26,7 +26,7 @@ macro_rules! binding {
                     let version = lib.get::<unsafe extern "C" fn() -> *const c_char>(b"TessVersion\0")
                         .map_err(|_| Error::Runtime)?;
                     let ver = version();
-                    if ver.is_null() || !CStr::from_ptr(ver).to_bytes().starts_with(b"5.") {
+                    if ver.is_null() || !supported_version(CStr::from_ptr(ver).to_bytes()) {
                         return Err(Error::Runtime);
                     }
                     Ok(Self {
@@ -37,6 +37,21 @@ macro_rules! binding {
                 }
             }
         }
+    }
+}
+fn supported_version(version: &[u8]) -> bool {
+    version
+        .strip_prefix(b"v")
+        .unwrap_or(version)
+        .starts_with(b"5.")
+}
+
+#[test]
+fn accepts_windows_version_prefix_only_for_tesseract_five() {
+    assert!(supported_version(b"5.5.3"));
+    assert!(supported_version(b"v5.5.3.20260724"));
+    for version in [b"4.1".as_slice(), b"v4.1", b"6.0", b"v6.0", b"", b"vv5.5"] {
+        assert!(!supported_version(version));
     }
 }
 binding! {

@@ -402,6 +402,21 @@ export function App() {
 				<button
 					className="link"
 					type="button"
+					disabled={busy || waiting}
+					onClick={() => {
+						dismiss();
+						void invoke("keep_in_background").catch(() => {
+							setNotice(
+								"Could not minimize Seam. Use your desktop's minimize control.",
+							);
+						});
+					}}
+				>
+					Minimize
+				</button>
+				<button
+					className="link"
+					type="button"
 					onClick={() => void invoke("quit")}
 				>
 					Quit

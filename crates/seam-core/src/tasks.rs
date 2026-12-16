@@ -22,9 +22,11 @@ pattern!(COMMAND, r"^git\s+([a-z]{2,16})$");
 fn prompt_body(line: &str) -> Option<&str> {
     PROMPT.find(line).map(|prompt| &line[prompt.end()..])
 }
+// OCR can split the colon into a separate token. Keep the prefix anchored.
+pattern!(GIT_DIAG_PREFIX, r"^git[ \t]*:");
 pattern!(
     DIAG,
-    r#"^git:\s*['‘’\x60"]{0,2}([a-z]{2,16})['‘’\x60"]{0,2}\s+is not a git command(?:[. ]|$)"#
+    r#"^git[ \t]*:\s*['‘’\x60"]{0,2}([a-z]{2,16})['‘’\x60"]{0,2}\s+is not a git command(?:[. ]|$)"#
 );
 pattern!(
     ASK,
@@ -105,7 +107,7 @@ fn near(a: &[u8], b: &[u8]) -> bool {
 }
 fn typo(rows: &[Row<'_>], lines: &[String]) -> Option<String> {
     for i in (0..lines.len()).rev() {
-        if !lines[i].starts_with("git:") {
+        if !GIT_DIAG_PREFIX.is_match(&lines[i]) {
             continue;
         }
         if lines[..i]
