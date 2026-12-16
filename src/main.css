@@ -309,3 +309,16 @@ kbd {
 	align-items: center;
 	gap: 0.5rem;
 }
+
+.push-to-talk button {
+	touch-action: none;
+}
+
+.push-to-talk pre {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.push-to-talk figure {
+	margin: 0;
+}

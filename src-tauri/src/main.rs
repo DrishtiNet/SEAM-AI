@@ -25,6 +25,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use voice::{
     contracts::{OfflineSpeechOutput, SpeechId},
     controller::{Snapshot as VoiceSnapshot, Voice},
+    stt::{Snapshot as SttSnapshot, Stt},
 };
 
 const IS_MAC: bool = cfg!(target_os = "macos");
@@ -44,7 +45,8 @@ struct Engine {
     clipboard: Mutex<Option<Clipboard>>,
     held: AtomicBool,
     confirming: AtomicBool,
-    voice: Voice,
+    voice: Arc<Voice>,
+    stt: Stt,
     voice_exiting: AtomicBool,
     voice_exit_allowed: AtomicBool,
 }
@@ -84,6 +86,7 @@ fn remap(app: AppHandle, key: String) -> Result<(), &'static str> {
 }
 fn clear_for_exit(engine: &Engine) {
     let mut session = engine.session.lock().unwrap();
+    engine.stt.shutdown();
     engine.voice.shutdown();
     session.clear();
 }
@@ -91,7 +94,7 @@ fn clear_for_exit(engine: &Engine) {
 fn finish_exit(app: &AppHandle) {
     let engine = app.state::<Shared>();
     clear_for_exit(&engine);
-    if !engine.voice.worker_running() {
+    if !engine.voice.worker_running() && !engine.stt.worker_running() {
         engine.voice_exit_allowed.store(true, Ordering::Release);
         app.exit(0);
         return;
@@ -104,7 +107,13 @@ fn finish_exit(app: &AppHandle) {
         .name("seam-voice-exit".into())
         .spawn(move || {
             let engine = handle.state::<Shared>();
-            let _ = engine.voice.wait_for_exit(Duration::from_millis(300));
+            let stop = Instant::now() + Duration::from_millis(300);
+            let _ = engine
+                .stt
+                .wait_for_exit(stop.saturating_duration_since(Instant::now()));
+            let _ = engine
+                .voice
+                .wait_for_exit(stop.saturating_duration_since(Instant::now()));
             engine.voice_exit_allowed.store(true, Ordering::Release);
             handle.exit(0);
         })
@@ -121,6 +130,7 @@ fn quit(app: AppHandle) {
 }
 #[tauri::command]
 fn dismiss(engine: State<'_, Shared>, id: u64) {
+    engine.stt.cancel(None);
     let mut s = engine.session.lock().unwrap();
     if s.id() == Some(id) {
         if let Some(id) = NonZeroU64::new(id) {
@@ -131,7 +141,7 @@ fn dismiss(engine: State<'_, Shared>, id: u64) {
 }
 #[tauri::command]
 fn presented(engine: State<'_, Shared>, id: u64) -> Option<Times> {
-    voice::presentation::acknowledge(&engine.session, &engine.voice, id, Instant::now)
+    voice::presentation::acknowledge(&engine.session, &*engine.voice, id, Instant::now)
 }
 
 #[tauri::command]
@@ -147,6 +157,52 @@ fn set_voice(app: AppHandle, engine: State<'_, Shared>, enabled: bool) -> VoiceS
             let _ = app.emit_to("main", "voice-status", status);
         }),
     )
+}
+
+#[tauri::command]
+fn stt_status(engine: State<'_, Shared>) -> SttSnapshot {
+    engine.stt.snapshot()
+}
+
+#[tauri::command]
+fn set_stt(app: AppHandle, engine: State<'_, Shared>, enabled: bool) -> SttSnapshot {
+    let resources = if enabled {
+        app.path().resource_dir().ok()
+    } else {
+        None
+    };
+    engine.stt.set_enabled(enabled, resources, move |status| {
+        let _ = app.emit_to("main", "stt-status", status);
+    })
+}
+
+#[tauri::command]
+fn ptt_press(
+    window: tauri::WebviewWindow,
+    engine: State<'_, Shared>,
+    id: u32,
+    expected: Option<u64>,
+) -> SttSnapshot {
+    let Ok(session) = engine.session.lock() else {
+        return engine.stt.snapshot();
+    };
+    if window.label() != "main" || !window.is_focused().unwrap_or(false) || session.id() != expected
+    {
+        engine.stt.cancel(Some(id));
+        return engine.stt.snapshot();
+    }
+    engine.stt.press(id)
+}
+
+#[tauri::command]
+fn ptt_release(engine: State<'_, Shared>, id: u32) -> SttSnapshot {
+    engine.stt.release(id)
+}
+
+#[tauri::command]
+fn ptt_cancel(engine: State<'_, Shared>, id: Option<u32>) -> SttSnapshot {
+    engine.stt.cancel(id);
+    engine.stt.snapshot()
 }
 
 #[tauri::command]
@@ -180,6 +236,7 @@ fn fail(app: &AppHandle, id: u64, fault: Fault) {
     if s.id() != Some(id) {
         return;
     }
+    e.stt.cancel(None);
     if let Some(id) = NonZeroU64::new(id) {
         e.voice.cancel(SpeechId(id));
     }
@@ -196,6 +253,7 @@ fn begin(app: &AppHandle, manual: bool) {
     }
     let job = {
         let mut session = e.session.lock().unwrap();
+        e.stt.cancel(None);
         let job = session.begin(start);
         if let Some(id) = NonZeroU64::new(job.id) {
             e.voice.new_review(id, job.deadline());
@@ -414,6 +472,7 @@ async fn confirm(
         .map_err(|_| "System review failed.")?
 }
 fn main() {
+    let voice = Arc::new(Voice::new(voice::native::open));
     let engine = Arc::new(Engine {
         session: Mutex::new(Session::default()),
         settings: Mutex::new(Settings {
@@ -428,7 +487,8 @@ fn main() {
         clipboard: Mutex::new(None),
         held: AtomicBool::new(false),
         confirming: AtomicBool::new(false),
-        voice: Voice::new(voice::native::open),
+        stt: Stt::new(Arc::clone(&voice)),
+        voice,
         voice_exiting: AtomicBool::new(false),
         voice_exit_allowed: AtomicBool::new(false),
     });
@@ -480,7 +540,7 @@ fn main() {
             match event {
                 WindowEvent::CloseRequested { api, .. } => {
                     if !engine.voice_exit_allowed.load(Ordering::Acquire)
-                        && engine.voice.worker_running()
+                        && (engine.voice.worker_running() || engine.stt.worker_running())
                     {
                         api.prevent_close();
                         finish_exit(win.app_handle());
@@ -489,6 +549,7 @@ fn main() {
                     }
                 }
                 WindowEvent::Destroyed => clear_for_exit(&engine),
+                WindowEvent::Focused(false) => engine.stt.cancel(None),
                 _ => {}
             }
         })
@@ -502,7 +563,12 @@ fn main() {
             confirm,
             remap,
             voice_status,
-            set_voice
+            set_voice,
+            stt_status,
+            set_stt,
+            ptt_press,
+            ptt_release,
+            ptt_cancel
         ])
         .build(tauri::generate_context!())
         .expect("Seam could not start")
@@ -510,7 +576,7 @@ fn main() {
             let engine = app.state::<Shared>();
             if let tauri::RunEvent::ExitRequested { api, .. } = &event {
                 if !engine.voice_exit_allowed.load(Ordering::Acquire)
-                    && engine.voice.worker_running()
+                    && (engine.voice.worker_running() || engine.stt.worker_running())
                 {
                     api.prevent_exit();
                     finish_exit(app);

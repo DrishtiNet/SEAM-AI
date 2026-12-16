@@ -4,3 +4,4 @@ pub mod contracts;
 pub mod controller;
 pub mod native;
 pub mod presentation;
+pub mod stt;

@@ -16,6 +16,18 @@ arboard = {version="3.6",default-features=false,features= ["wayland-data-control
 rfd = {version="0.15",default-features=false,features= ["gtk3"] }
 seam-core = {path="../crates/seam-core"}
 seam-ocr = {path="../crates/seam-ocr"}
+zeroize = "=1.8.2"
+
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+cpal = "=0.16.0"
+libloading = "=0.8.9"
+serde_json = "=1.0.157"
+sha2 = "=0.10.9"
+
+[dev-dependencies]
+libloading = "=0.8.9"
+serde_json = "=1.0.157"
+sha2 = "=0.10.9"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = "0.13"

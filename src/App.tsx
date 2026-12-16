@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { PushToTalk } from "./PushToTalk";
 
 type Config = {
 	scope: string;
@@ -565,6 +566,10 @@ export function App() {
 							: voiceLabels[voice.status]}
 					</output>
 				</div>
+				<PushToTalk
+					expected={phase === "idle" || phase === "error" ? null : requestId}
+					reviewEpoch={`${requestId}:${phase === "idle" || phase === "error" ? phase : "active"}`}
+				/>
 			</section>
 			<footer>
 				{phase === "idle" ? (

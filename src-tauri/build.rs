@@ -25,10 +25,19 @@ fn voice() {
             println!("cargo:rerun-if-changed=native/voice/macos.m");
             cc::Build::new()
                 .file("native/voice/macos.m")
+                .file("native/voice/permission.m")
+                .flag("-fblocks")
                 .flag("-fobjc-arc")
                 .flag("-mmacosx-version-min=14.0")
                 .compile("seam_voice");
-            for framework in ["AppKit", "CoreAudio", "CoreFoundation", "Foundation"] {
+            println!("cargo:rerun-if-changed=native/voice/permission.m");
+            for framework in [
+                "AppKit",
+                "AVFoundation",
+                "CoreAudio",
+                "CoreFoundation",
+                "Foundation",
+            ] {
                 println!("cargo:rustc-link-lib=framework={framework}");
             }
         }

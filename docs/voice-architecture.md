@@ -134,7 +134,7 @@ workflow. Do not fall back to network recognition.
 | --- | --- | --- |
 | 01 | Namespace, typed default-off settings, contracts and architecture tests | Implemented |
 | 02 | Local speech backend, post-ack queueing and dismissal integration | See Phase 02 implementation below |
-| 03 | Explicit push-to-talk, local recognizer/model selection and RAM-only audio | Not implemented |
+| 03 | Explicit push-to-talk, local recognizer/model selection and RAM-only audio | See Phase 03 implementation below |
 | 04 | Broader cloud tests, setup notes, handoff prompt and draft PR | Not started |
 | 05 | Native integration and actual-device acceptance | Not started |
 
@@ -265,3 +265,144 @@ the separate Phase 02 report. Native builds, actual playback, hardware
 absence, Escape interruption timing, verified network silence and latency were
 not measured. No microphone/STT, final approval, action execution, runtime
 download, audio persistence, new hotkey or later-phase work was added.
+
+## Phase 03 implementation
+
+### Selected components and provenance
+
+- [CPAL 0.16.0](https://docs.rs/cpal/0.16.0/cpal/) (Apache-2.0; upstream
+  Rust minimum 1.70) supplies the default input device via WASAPI on Windows
+  x64 and CoreAudio on macOS. The adapter negotiates the device's default
+  format and checks it before building/playing a stream. No ASIO, ALSA or
+  audio feature is enabled in the production Linux dependency graph.
+- [Vosk 0.3.45](https://github.com/alphacep/vosk-api/releases/tag/v0.3.45)
+  (Apache-2.0) is called through its pinned C ABI using Rust's `libloading`.
+  This avoids a Python process/wheel at runtime, an unmaintained Rust wrapper
+  dependency and build-time binary downloads. Native recognizer state is
+  initialized once per explicit STT opt-in, reused, then freed on OFF/exit;
+  each bounded utterance gets a new recognizer against that model.
+- [`vosk-model-small-en-in-0.4`](https://alphacephei.com/vosk/models) is
+  Apache-2.0, advertised as 36 MB (37,573,330 archive bytes), Indian English.
+  SHA-256 of the official archive:
+  `20663dcac4d5cb783a579c54d98339344a688e4ec6e1b4a4b059fd1235454cc7`.
+  The archive's actual `conf/mfcc.conf` specifies **8,000 Hz**. The small
+  size and domain are a trade-off, not an accuracy claim: the publisher
+  reports 49.05 on its NPTEL Pure set. No product accuracy measurement or
+  Hindi, Bengali, Hinglish or multilingual support is claimed.
+- [sherpa-onnx Rust](https://docs.rs/sherpa-onnx/latest/sherpa_onnx/) was
+  considered for its `OfflineRecognizer`, local models and CPU support.
+  Its native library/ONNX provisioning is more involved; the documented
+  build can fetch a native archive if a local library is not supplied.
+  We did not adopt it or rely on that download. CPAL only captures PCM and
+  is not a competing recognition engine.
+
+Expected paths are beneath the Tauri resource directory
+`resources/stt/`. Provision the model as the intact
+`vosk-model-small-en-in-0.4/` tree. The filenames, byte sizes and SHA-256
+values in the compiled `src-tauri/src/voice/stt/pins/` manifests are fixed,
+not supplied from a mutable manifest next to the model. Missing, changed,
+unexpected or linked files fail closed. Do not copy an arbitrary library
+found by name on PATH. The resource directory should be installation-owned
+and not writable by untrusted users; hashing is not a defense against a
+privileged actor changing the installation concurrently.
+
+| Runtime | Local native directory and provenance |
+| --- | --- |
+| Windows x64 | `windows-x64/`: the four DLLs from the [official Windows archive](https://github.com/alphacep/vosk-api/releases/download/v0.3.45/vosk-win64-0.3.45.zip), archive SHA-256 `f1dcc9cca460630f81ea8f71794f69c80bed6556d2a4e6237b5785e1d2dff34b`. All four DLLs are pinned; the loader uses the DLL directory plus System32 rather than CWD or PATH. |
+| macOS Intel and Apple silicon | `macos-universal/libvosk.dylib`: member `darwin/libvosk.dylib` of [Alpha Cephei's published Maven artifact](https://repo.maven.apache.org/maven2/com/alphacephei/vosk/0.3.45/vosk-0.3.45.jar), JAR SHA-256 `9e38e96e4448a41d889bb254b2f8424945554945c6e77e1cd97a3d8633fac2ba`. The extracted Mach-O has x86-64 and arm64 slices; linked frameworks/libraries are OS paths. No Java runtime needed. |
+| Linux x86-64 test only | `linux-test/libvosk.so`: from the [official Linux test archive](https://github.com/alphacep/vosk-api/releases/download/v0.3.45/vosk-linux-x86_64-0.3.45.zip), archive SHA-256 `bbdc8ed85c43979f6443142889770ea95cbfbc56cffb5c5dcd73afa875c5fbb2`. The app's Linux STT entry point returns Unavailable; an ignored Linux test alone can use this library. |
+
+The digests are locally recorded from the named distribution sources, not
+independent publisher signatures. No model, audio recording, native library,
+automatic downloader or onboarding script was committed or bundled. Keep the
+model's upstream README and applicable Vosk/Kaldi and CPAL notices; see the
+[Vosk source license](https://github.com/alphacep/vosk-api/blob/master/COPYING),
+[Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) and
+[CPAL license](https://github.com/RustAudio/cpal/blob/master/LICENSE).
+The Windows archive also has GNU runtime libraries; retain their applicable
+GPL/GCC Runtime Library Exception notices if packaging them later. Signing,
+notarization, OS library validation and redistribution review are not part
+of this source-only change. A signature step that modifies pinned bytes
+requires re-verification of the resulting artifact, not bypassing the check.
+
+### Runtime and privacy boundary
+
+```text
+  OFF -> explicit STT opt-in -> check/load local files -> Ready (no device)
+                                                      |
+                                      focused explicit hold (pointer or key)
+                                                      |
+                          reserve input; suppress/stop/drain app TTS
+                                                      |
+       permission check -> default device -> 3 s capped RAM-only callback
+                                                      |
+              release / limit -> drop stream and mic lease -> normalize
+                                                      |
+       local Vosk inference -> validate -> bounded untrusted text display
+             Escape / dismissal / blur / replacement / OFF / exit
+                          cancel + clear + discard late output
+```
+
+- **Implemented:** Push-to-Talk is a separate in-memory opt-in independent
+  of Voice Feedback. The master flag is true while either child is opted in.
+  Starting, loading or enabling STT does not touch a microphone. Hold the
+  button or focus it and hold Space/Enter. Release ends input and processes
+  audio; pointer cancellation, lost pointer capture, focus loss or Escape
+  cancels instead. The backend checks the focused main webview and current
+  visual review ID; increasing press IDs reject stale and out-of-order
+  release/press messages. There is no secondary global shortcut.
+- **Implemented:** macOS includes a microphone usage description. The first
+  explicit hold may request permission asynchronously; the app returns a
+  permission status and requires a fresh hold. Approval of the OS prompt
+  alone does not open a stream. Windows authorizes on the explicitly
+  requested WASAPI input; known access-denied errors are converted to a
+  controlled status, otherwise the device is reported unavailable.
+- **Implemented:** the input callback writes only bounded numeric samples
+  to a preallocated RAM buffer using a nonblocking try-lock. The supported
+  input formats are F32, I16 and U16, one or two channels, from 8 to 48 kHz.
+  The buffer contains at most 288,000 samples (1,152,000 bytes), limited
+  further by the device format and a **three-second deadline from the
+  accepted press**. No PCM is accepted after release, cancellation, capacity
+  or the deadline. A final complete frame can fit up to the cap; malformed
+  or overlarge callbacks fail the session. The worker drops the stream before
+  inference. OS permission/driver call and hardware teardown timing are not
+  established by the software cap.
+- **Implemented:** one lazily started application worker owns device
+  lifetime, normalization and recognition; CPAL owns its separate real-time
+  callback. Stereo is averaged to mono; downsampling uses bounded
+  frame averaging to 8 kHz and clips to signed 16-bit PCM. There is at most
+  one pending/active request; the normalized buffer is at most 24,000
+  samples (48,000 bytes). Application-owned initialized buffers are cleared
+  on drop with `zeroize`; this is not a secure-erasure promise for native
+  library/OS buffers, swap or crash dumps. The model's own memory is not
+  bounded by the PCM cap. A cancellation can discard a native inference
+  step only when that synchronous call returns; the recognizer checks at
+  bounded PCM chunk boundaries and suppresses stale output.
+- **Implemented:** the shared voice controller reserves the input boundary,
+  suppresses pending and new TTS for that review, and does not open the
+  microphone until the worker confirms prior speech has stopped and its
+  backend reports idle. Stop failure or a bounded wait expiry denies input
+  rather than mixing it with playback. The lease lasts through stream
+  teardown. It does not replay prior speech. Switching STT off does not
+  disable independently opted-in TTS.
+- **Implemented:** Vosk emits bounded JSON while library logging is
+  suppressed. The existing Phase 01 `UntrustedTranscript` contract is the
+  only recognizer result. Only the narrow typed status and bounded text for
+  the matching gesture go to React. The view treats “approve”, “confirm”,
+  “execute”, “save” and “send” as display text, never as a command. No PCM
+  leaves Rust, no audio file is created, no transcript history exists, and
+  the native confirmation, OCR, classifier and presentation timing are
+  unchanged.
+
+**Unit/integration/cloud-build evidence:** Bounded in-memory sample tests,
+fake recognition and capture, gesture tombstoning, permission/device and
+model failures, shared audio arbitration, and unchanged visual/TTS
+regressions are covered; exact counts are in the Phase 03 report. The
+locally staged and checksum-verified Linux Vosk library/model also loaded and
+processed **synthetic silence with external networking isolated** in a
+test-only harness. That establishes a real model/inference smoke, not
+transcription accuracy, a production Linux microphone feature or forensic
+verification of the whole app. **Not verified:** Windows or macOS SDK builds,
+native permissions/device behavior, actual microphone capture, OS audio
+teardown, real speech quality, app offline traffic and end-to-end latency.
+Broader native setup/QA/PR are Phase 04; device acceptance is Phase 05.

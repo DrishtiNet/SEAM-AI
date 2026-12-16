@@ -97,3 +97,12 @@ TTS, a bounded worker and presentation-aware feedback. See the
 [voice architecture and limitations](voice-architecture.md#phase-02-implementation).
 It is not merged into main. Windows/macOS native speech playback and timing
 remain unverified. No STT or voice approval was added.
+
+## Offline voice review branch — Phase 03 only
+
+The local Phase 03 branch preserves the Phase 02 revision and adds optional
+hold-to-talk STT, bounded RAM audio, local pinned Vosk and a private text-only
+preview. The Linux desktop keeps an unavailable fallback; a Linux test-only
+library/model smoke processed synthetic silence. Windows/macOS speech capture
+and permissions were not tested. No voice execution or approval, model assets
+or GitHub publication. See [Phase 03 architecture](voice-architecture.md#phase-03-implementation).
