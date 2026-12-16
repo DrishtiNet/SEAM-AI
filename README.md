@@ -7,7 +7,7 @@ This is a **review branch**. The live three-app demo, the strict 1,500 ms target
 ## Try it
 
 1. Prepare the local runtime below. Launch Seam and wait for **Local reader**.
-2. In Windows, macOS or X11, focus a different app’s visible window. Press **Ctrl + Shift + Space**. If another app owns the key, choose a different combination in Seam; the selection lasts for this run. **Capture in 3s** lets you switch windows manually.
+2. In Windows, macOS or X11, focus a different app’s visible window. Use the **Shortcut** shown in Seam. The first choice is **Ctrl + Shift + J** on macOS and **Ctrl + Shift + Space** on Windows and X11. If a shortcut is taken or opens another app, try a different preset or use **Capture in 3s**. No system shortcut changes are needed.
 3. On Wayland, follow the portal shortcut dialog or use **Choose source**. Select one source each time and check what is included. No permission means no result. Do not choose personal content for a demo.
 4. Review the suggestion. Edit draft text or table cells as needed. **Esc** while Seam is focused clears the preview. Copy or Save starts a separate native review. Confirm the exact content and destination, or cancel. Existing files cannot be overwritten.
 

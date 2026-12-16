@@ -6,7 +6,7 @@
 
 - Prepare the [local assets and build](../README.md) ahead of time. Use an offline mail reader with **no accounts**, a local PDF viewer, a terminal and a spreadsheet. Disable notification banners, clipboard syncing and history. Keep all personal content off the test display. No live inbox, screen recording upload or internet account is needed.
 - Display a card with the actual package revision/hash, OS, CPU, RAM, accelerator and power mode. Keep the OS observer and real per-task timer visible to the audience but outside the selected region. Use independently recorded, sanitized control and network evidence if the live demonstration is offline. Never infer zero traffic from being offline.
-- Show the configured shortcut (default `Ctrl+Shift+Space` if unchanged) and chosen source. If a portal presents a chooser, include it and its delay. Stop if the selected source cannot be limited to the test input. For each example, focus the indicated app and trigger the actual shortcut. Use the manual countdown only as a clearly labelled fallback; it is not a successful one-shortcut run.
+- Show the configured shortcut (first preset: `Ctrl+Shift+J` on macOS; `Ctrl+Shift+Space` on Windows and X11) and chosen source. If a portal presents a chooser, include it and its delay. Stop if the selected source cannot be limited to the test input. For each example, focus the indicated app and trigger the actual shortcut. Use the manual countdown only as a clearly labelled fallback; it is not a successful one-shortcut run.
 
 ## Presenter script
 

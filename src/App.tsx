@@ -5,6 +5,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 type Config = {
 	scope: string;
 	shortcut: string;
+	shortcuts: string[];
 	portal: boolean;
 	readiness: "loading" | "ready" | "failed";
 	load_ms: number | null;
@@ -44,7 +45,38 @@ const labels = {
 	table: "Table review",
 	unknown: "No clear match",
 };
-const keys = ["Ctrl+Shift+Space", "Alt+Shift+Space", "Ctrl+Shift+F8"];
+const macCaptureProblem: Record<string, string> = {
+	foreground: "Focus a visible window outside Seam, then try again.",
+	visible_window:
+		"The front window did not belong to the focused app. Close floating panels or menus and try a regular window.",
+	window_changed:
+		"The selected window changed during capture. Keep it focused until Seam responds.",
+	list_timeout:
+		"macOS took too long to list windows. Leave the same window focused and retry.",
+	not_listed:
+		"macOS did not list the selected window for capture. Try a regular, visible window.",
+	size: "The selected window size is unsupported. Make the window smaller and retry.",
+	frame_timeout:
+		"macOS took too long to return the selected window’s image. Retry with the same window focused.",
+	frame_missing:
+		"macOS could not produce an image for this window. Try a regular, visible window.",
+	frame_format:
+		"The captured image size or format did not match. Let the window settle and try again.",
+	frame_unreadable:
+		"The window did not provide readable pixels. Try a different window.",
+};
+function captureProblem(reason: unknown) {
+	if (typeof reason === "string" && Object.hasOwn(problem, reason)) {
+		return problem[reason as keyof typeof problem];
+	}
+	if (reason && typeof reason === "object" && "mac_unavailable" in reason) {
+		const stage = reason.mac_unavailable;
+		if (typeof stage === "string" && Object.hasOwn(macCaptureProblem, stage)) {
+			return `${macCaptureProblem[stage]} (mac-${stage.replaceAll("_", "-")})`;
+		}
+	}
+	return problem.failed;
+}
 function Mark() {
 	return (
 		<svg
@@ -221,16 +253,13 @@ export function App() {
 				setReview(result);
 				setPhase("review");
 			}),
-			listen<[number, keyof typeof problem]>(
-				"fault",
-				({ payload: [id, reason] }) => {
-					if (id !== current.current || id <= cleared.current) return;
-					cleared.current = id;
-					reset();
-					setPhase("error");
-					setNotice(problem[reason]);
-				},
-			),
+			listen<[number, unknown]>("fault", ({ payload: [id, reason] }) => {
+				if (id !== current.current || id <= cleared.current) return;
+				cleared.current = id;
+				reset();
+				setPhase("error");
+				setNotice(captureProblem(reason));
+			}),
 		];
 		Promise.all(off)
 			.then(() => invoke<Config>("settings"))
@@ -418,6 +447,7 @@ export function App() {
 										<label htmlFor={keyId}>Shortcut</label>
 										<select
 											id={keyId}
+											aria-describedby={`${keyId}-help`}
 											value={cfg.shortcut}
 											onChange={async (e) => {
 												const key = e.currentTarget.value;
@@ -435,12 +465,16 @@ export function App() {
 											{!cfg.shortcut && (
 												<option value="">Choose a free shortcut</option>
 											)}
-											{keys.map((k) => (
+											{cfg.shortcuts.map((k) => (
 												<option key={k} value={k}>
 													{k.split("+").join(" + ")}
 												</option>
 											))}
 										</select>
+										<small id={`${keyId}-help`}>
+											If the shortcut opens another app, choose a different one
+											or use Capture in 3s.
+										</small>
 									</>
 								)}
 							</div>

@@ -1,6 +1,6 @@
 //! The hotkey binds one foreground window before any UI change. The worker
 //! converts exactly one native frame, without a path or a background stream.
-use seam_core::CaptureError;
+use seam_core::{CaptureError, MacCaptureStage};
 
 const OK: i32 = 0;
 const DENIED: i32 = 1;
@@ -15,6 +15,19 @@ fn status(code: i32) -> Result<(), CaptureError> {
         UNSUPPORTED => Err(CaptureError::Unsupported),
         UNAVAILABLE => Err(CaptureError::Unavailable),
         CANCELLED => Err(CaptureError::Cancelled),
+        // Matches the macOS-only additions to native/window.h.
+        10 => Err(CaptureError::MacUnavailable(MacCaptureStage::Foreground)),
+        11 => Err(CaptureError::MacUnavailable(MacCaptureStage::VisibleWindow)),
+        12 => Err(CaptureError::MacUnavailable(MacCaptureStage::WindowChanged)),
+        13 => Err(CaptureError::MacUnavailable(MacCaptureStage::ListTimeout)),
+        14 => Err(CaptureError::MacUnavailable(MacCaptureStage::NotListed)),
+        15 => Err(CaptureError::MacUnavailable(MacCaptureStage::Size)),
+        16 => Err(CaptureError::MacUnavailable(MacCaptureStage::FrameTimeout)),
+        17 => Err(CaptureError::MacUnavailable(MacCaptureStage::FrameMissing)),
+        18 => Err(CaptureError::MacUnavailable(MacCaptureStage::FrameFormat)),
+        19 => Err(CaptureError::MacUnavailable(
+            MacCaptureStage::FrameUnreadable,
+        )),
         _ => Err(CaptureError::Failed),
     }
 }
@@ -187,6 +200,29 @@ mod native {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mac_native_codes_are_sanitized_stage_values() {
+        use seam_core::Fault;
+        for (native, stage) in [
+            (10, MacCaptureStage::Foreground),
+            (11, MacCaptureStage::VisibleWindow),
+            (12, MacCaptureStage::WindowChanged),
+            (13, MacCaptureStage::ListTimeout),
+            (14, MacCaptureStage::NotListed),
+            (15, MacCaptureStage::Size),
+            (16, MacCaptureStage::FrameTimeout),
+            (17, MacCaptureStage::FrameMissing),
+            (18, MacCaptureStage::FrameFormat),
+            (19, MacCaptureStage::FrameUnreadable),
+        ] {
+            assert_eq!(
+                status(native).map_err(Fault::from),
+                Err(Fault::MacUnavailable(stage))
+            );
+        }
+        assert_eq!(status(20).map_err(Fault::from), Err(Fault::Failed));
+    }
 
     fn unpack(
         input: &[u8],

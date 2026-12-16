@@ -20,11 +20,12 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
-const HOTKEYS: [&str; 3] = ["Ctrl+Shift+Space", "Alt+Shift+Space", "Ctrl+Shift+F8"];
+const IS_MAC: bool = cfg!(target_os = "macos");
 #[derive(Clone, Serialize)]
 struct Settings {
     scope: &'static str,
     shortcut: String,
+    shortcuts: &'static [&'static str],
     portal: bool,
     readiness: &'static str,
     load_ms: Option<u64>,
@@ -46,7 +47,7 @@ fn configure(app: &AppHandle, key: &str) -> Result<(), &'static str> {
     if platform::wayland() {
         return Err("Manage this shortcut in your desktop settings.");
     }
-    if !HOTKEYS.contains(&key) {
+    if !seam_core::shortcut::presets(IS_MAC).contains(&key) {
         return Err("Unsupported shortcut.");
     }
     let e = app.state::<Shared>();
@@ -347,6 +348,7 @@ fn main() {
         settings: Mutex::new(Settings {
             scope: platform::scope(),
             shortcut: String::new(),
+            shortcuts: seam_core::shortcut::presets(IS_MAC),
             portal: platform::wayland(),
             readiness: "loading",
             load_ms: None,
@@ -379,8 +381,12 @@ fn main() {
             let handle = app.handle().clone();
             if platform::wayland() {
                 platform::bind_portal(&handle)
+            } else if IS_MAC {
+                let _ = seam_core::shortcut::register_first(IS_MAC, |key| {
+                    configure(&handle, key).is_ok()
+                });
             } else {
-                let _ = configure(&handle, HOTKEYS[0]);
+                let _ = configure(&handle, seam_core::shortcut::presets(IS_MAC)[0]);
             }
             let resource = app.path().resource_dir()?.join("resources/ocr");
             thread::spawn(move || {
