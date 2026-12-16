@@ -1,19 +1,19 @@
-//! Test the phase-one contracts without importing them into the desktop binary.
-#[path = "../src/voice/mod.rs"]
-mod voice;
+//! Verify the original Phase 01 contracts in isolation.
+#[path = "../src/voice/config.rs"]
+mod config;
+#[path = "../src/voice/contracts.rs"]
+mod contracts;
 
 use std::num::NonZeroU64;
 
+use config::VoiceConfig;
+use contracts::{
+    Cancellation, OfflinePushToTalk, OfflineSpeechOutput, PresentedSpeech, SpeechId, SpeechSummary,
+    UntrustedTranscript, VoiceError,
+};
 use serde::{
     de::value::{Error as DecodeError, MapDeserializer},
     Deserialize, Serialize,
-};
-use voice::{
-    config::VoiceConfig,
-    contracts::{
-        Cancellation, OfflinePushToTalk, OfflineSpeechOutput, PresentedSpeech, SpeechId,
-        SpeechSummary, UntrustedTranscript, VoiceError,
-    },
 };
 
 #[test]

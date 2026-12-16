@@ -1,5 +1,6 @@
-//! Optional offline voice boundary. Phase 01 compiles it only in the
-//! architecture test target; the desktop binary does not import this module.
-
+//! Optional offline voice boundary. Only TTS is wired into the desktop.
 pub mod config;
 pub mod contracts;
+pub mod controller;
+pub mod native;
+pub mod presentation;

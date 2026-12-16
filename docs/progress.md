@@ -89,3 +89,11 @@ On Apple silicon, feature revision `6a98df8` built and passed the synthetic suit
 - The session expires after 120 seconds. Cancellation is cooperative: an in-flight native operation or system dialog may remain until return or dismissal. A late confirmation cannot authorize a write. No claim of secure erasure from OS memory, swap or crash logs.
 - A user-selected path may be mounted or synchronized even if it looks local. Clipboard history and other applications can also retain approved output. Use a disposable local folder and disable syncing for verification. Save creates a new file only; a failed storage device can leave a partial new file.
 - macOS builds use an unstripped release profile with debug information for build dependencies to avoid a native linker failure during compilation. No runtime download is required for the English data. The native library is an offline prerequisite, not embedded. Local Rust builds may include compiler source paths. Before distributing test artifacts, remap build roots and the Rust sysroot with RUSTFLAGS, strip symbols on the final package (not during proc macro compilation) and inspect the ZIP.
+
+## Offline voice review branch — Phase 02 only
+
+The isolated Phase 02 work extends the Phase 01 foundation with default-off
+TTS, a bounded worker and presentation-aware feedback. See the
+[voice architecture and limitations](voice-architecture.md#phase-02-implementation).
+It is not merged into main. Windows/macOS native speech playback and timing
+remain unverified. No STT or voice approval was added.

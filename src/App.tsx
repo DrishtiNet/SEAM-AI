@@ -24,6 +24,16 @@ type Times = {
 	render: number;
 	total: number;
 };
+type VoiceStatus = {
+	version: number;
+	status: "off" | "starting" | "ready" | "unavailable";
+};
+const voiceLabels = {
+	off: "Off",
+	starting: "Starting",
+	ready: "On",
+	unavailable: "Unavailable",
+};
 type Phase = "idle" | "waiting" | "switch" | "review" | "error";
 const problem = {
 	denied:
@@ -212,6 +222,52 @@ export function App() {
 	const [notice, setNotice] = useState("");
 	const [timing, setTiming] = useState<Times>();
 	const [busy, setBusy] = useState(false);
+	const [voice, setVoice] = useState<VoiceStatus>({
+		version: 0,
+		status: "off",
+	});
+	const [voiceBusy, setVoiceBusy] = useState(false);
+	const [voiceError, setVoiceError] = useState(false);
+	const receiveVoice = useCallback((next: VoiceStatus | undefined) => {
+		if (next && Object.hasOwn(voiceLabels, next.status))
+			setVoice((old) => (next.version >= old.version ? next : old));
+	}, []);
+	useEffect(() => {
+		let active = true;
+		const unlisten = listen<VoiceStatus>("voice-status", ({ payload }) => {
+			if (active) receiveVoice(payload);
+		});
+		void unlisten
+			.then(() => invoke<VoiceStatus>("voice_status"))
+			.then((snapshot) => {
+				if (active) receiveVoice(snapshot);
+			})
+			.catch(() => {
+				if (active) setVoiceError(true);
+			});
+		return () => {
+			active = false;
+			void unlisten.then(
+				(fn) => fn(),
+				() => undefined,
+			);
+		};
+	}, [receiveVoice]);
+	async function toggleVoice() {
+		setVoiceBusy(true);
+		setVoiceError(false);
+		try {
+			receiveVoice(
+				await invoke<VoiceStatus>("set_voice", {
+					enabled: voice.status === "off",
+				}),
+			);
+		} catch {
+			setVoiceError(true);
+		} finally {
+			setVoiceBusy(false);
+		}
+	}
 	const [dirty, setDirty] = useState(false);
 	const [connecting, setConnecting] = useState(true);
 	const current = useRef(0);
@@ -493,6 +549,22 @@ export function App() {
 					</details>
 				)}
 				<output className="notice">{notice}</output>
+				<div className="voice-feedback">
+					<button
+						type="button"
+						className="link"
+						aria-pressed={voice.status !== "off"}
+						disabled={voiceBusy}
+						onClick={() => void toggleVoice()}
+					>
+						Voice feedback
+					</button>
+					<output>
+						{voiceError
+							? "Voice control unavailable"
+							: voiceLabels[voice.status]}
+					</output>
+				</div>
 			</section>
 			<footer>
 				{phase === "idle" ? (
