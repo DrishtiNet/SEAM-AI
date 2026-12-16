@@ -5,7 +5,7 @@ mod platform;
 use arboard::Clipboard;
 use rfd::{FileDialog, MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
 use seam_core::{millis, tasks, Edit, Fault, Rejection, Session, Target, Times};
-use seam_ocr::Ocr;
+use seam_ocr::{Error as OcrError, Ocr};
 use serde::Serialize;
 use std::{
     fs::OpenOptions,
@@ -29,6 +29,7 @@ struct Settings {
     portal: bool,
     readiness: &'static str,
     load_ms: Option<u64>,
+    reader_problem: Option<&'static str>,
 }
 struct Engine {
     session: Mutex<Session>,
@@ -37,6 +38,7 @@ struct Engine {
     clipboard: Mutex<Option<Clipboard>>,
     held: AtomicBool,
     confirming: AtomicBool,
+    exiting: AtomicBool,
 }
 type Shared = Arc<Engine>;
 #[tauri::command]
@@ -73,8 +75,22 @@ fn remap(app: AppHandle, key: String) -> Result<(), &'static str> {
     configure(&app, &key)
 }
 #[tauri::command]
+fn keep_in_background(app: AppHandle) -> Result<(), &'static str> {
+    let engine = app.state::<Shared>();
+    if engine.confirming.load(Ordering::Acquire) {
+        return Err("Finish or cancel the confirmation first.");
+    }
+    app.get_webview_window("main")
+        .ok_or("Seam window is unavailable.")?
+        .minimize()
+        .map_err(|_| "Could not minimize Seam. Use your desktop's minimize control.")
+}
+
+#[tauri::command]
 fn quit(app: AppHandle) {
-    app.state::<Shared>().session.lock().unwrap().clear();
+    let engine = app.state::<Shared>();
+    engine.exiting.store(true, Ordering::Release);
+    engine.session.lock().unwrap().clear();
     app.exit(0)
 }
 #[tauri::command]
@@ -104,7 +120,9 @@ fn revise(
 }
 #[tauri::command]
 fn manual(app: AppHandle) {
-    begin(&app, true)
+    if platform::wayland() {
+        begin(&app);
+    }
 }
 fn reveal(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -124,7 +142,7 @@ fn fail(app: &AppHandle, id: u64, fault: Fault) {
     let _ = app.emit_to("main", "fault", (id, fault));
     reveal(app)
 }
-fn begin(app: &AppHandle, manual: bool) {
+fn begin(app: &AppHandle) {
     let start = Instant::now();
     let e = app.state::<Shared>();
     if e.confirming.load(Ordering::Acquire) {
@@ -132,13 +150,8 @@ fn begin(app: &AppHandle, manual: bool) {
     }
     let job = e.session.lock().unwrap().begin(start);
     let id = job.id;
-    let delayed = manual && !platform::wayland();
-    let source = if delayed {
-        None
-    } else {
-        Some(platform::snapshot())
-    };
-    let _ = app.emit_to("main", "waiting", (id, delayed));
+    let source = platform::snapshot();
+    let _ = app.emit_to("main", "waiting", (id, false));
     let timer = app.clone();
     let token = job.cancel.clone();
     thread::spawn(move || {
@@ -153,16 +166,13 @@ fn begin(app: &AppHandle, manual: bool) {
     thread::spawn(move || {
         let engine = app.state::<Shared>();
         let execute = || {
-            if delayed {
-                thread::sleep(Duration::from_secs(3))
-            }
             if job.cancel.is_cancelled() {
                 return Err(Fault::Cancelled);
             }
             if engine.settings.lock().unwrap().readiness != "ready" {
                 return Err(Fault::Model);
             }
-            let frame = platform::capture(source.unwrap_or_else(platform::snapshot)?, &job.cancel)?;
+            let frame = platform::capture(source?, &job.cancel)?;
             let capture = job.elapsed();
             let (width, height) = (frame.width, frame.height);
             let mut reader = engine.ocr.lock().map_err(|_| Fault::Model)?;
@@ -352,11 +362,13 @@ fn main() {
             portal: platform::wayland(),
             readiness: "loading",
             load_ms: None,
+            reader_problem: None,
         }),
         ocr: Mutex::new(None),
         clipboard: Mutex::new(None),
         held: AtomicBool::new(false),
         confirming: AtomicBool::new(false),
+        exiting: AtomicBool::new(false),
     });
     let mut builder = tauri::Builder::default().manage(engine.clone());
     if !platform::wayland() {
@@ -367,7 +379,7 @@ fn main() {
                     match event.state() {
                         ShortcutState::Pressed => {
                             if !e.held.swap(true, Ordering::AcqRel) {
-                                begin(app, false)
+                                begin(app)
                             }
                         }
                         ShortcutState::Released => e.held.store(false, Ordering::Release),
@@ -381,36 +393,69 @@ fn main() {
             let handle = app.handle().clone();
             if platform::wayland() {
                 platform::bind_portal(&handle)
-            } else if IS_MAC {
+            } else {
                 let _ = seam_core::shortcut::register_first(IS_MAC, |key| {
                     configure(&handle, key).is_ok()
                 });
-            } else {
-                let _ = configure(&handle, seam_core::shortcut::presets(IS_MAC)[0]);
             }
             let resource = app.path().resource_dir()?.join("resources/ocr");
             thread::spawn(move || {
                 let start = Instant::now();
-                let reader = Ocr::load(&resource).ok();
+                let (reader, reader_problem) = match Ocr::load(&resource) {
+                    Ok(reader) => (Some(reader), None),
+                    Err(error) => {
+                        let code = match error {
+                            OcrError::Runtime if cfg!(windows) => "windows_runtime",
+                            OcrError::Runtime => "runtime",
+                            OcrError::Missing => "model_missing",
+                            OcrError::Corrupt => "model_corrupt",
+                            _ => "initialization",
+                        };
+                        (None, Some(code))
+                    }
+                };
                 let ready = reader.is_some();
                 *engine.ocr.lock().unwrap() = reader;
                 let mut cfg = engine.settings.lock().unwrap();
                 cfg.load_ms = Some(millis(start.elapsed()));
                 cfg.readiness = if ready { "ready" } else { "failed" };
+                cfg.reader_problem = reader_problem;
                 let _ = handle.emit_to("main", "settings-updated", cfg.clone());
             });
             Ok(())
         })
         .on_window_event(|win, event| {
-            if matches!(
-                event,
-                WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed
-            ) {
-                win.state::<Shared>().session.lock().unwrap().clear()
+            let engine = win.state::<Shared>();
+            match event {
+                WindowEvent::CloseRequested { api, .. }
+                    if !engine.exiting.load(Ordering::Acquire) =>
+                {
+                    if engine.confirming.load(Ordering::Acquire) {
+                        api.prevent_close();
+                    } else if win.minimize().is_ok() {
+                        api.prevent_close();
+                        engine.session.lock().unwrap().clear();
+                        let _ = win.emit("backgrounded", ());
+                    } else {
+                        engine.session.lock().unwrap().clear();
+                    }
+                }
+                WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
+                    engine.session.lock().unwrap().clear();
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
-            settings, quit, manual, dismiss, presented, revise, confirm, remap
+            settings,
+            quit,
+            keep_in_background,
+            manual,
+            dismiss,
+            presented,
+            revise,
+            confirm,
+            remap
         ])
         .build(tauri::generate_context!())
         .expect("Seam could not start")

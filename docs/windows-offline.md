@@ -5,6 +5,12 @@ WebView2 installation. It includes the local OCR model, not the Tesseract
 engine or its dependent DLLs. Native Windows install, launch and OCR have
 not been verified by this procedure's author.
 
+If Seam opens but the reader is unavailable, the status at the bottom of the
+main page distinguishes a missing or invalid English model from a runtime that
+failed to initialize. For a runtime failure, check the independently verified
+x64 Tesseract DLL and its dependencies beside Seam.exe, then restart. For a
+model failure, repair the bundled assets instead of changing PATH.
+
 ## Prepare on a connected build machine
 
 1. Use the pinned toolchain and [build instructions](../README.md) to produce

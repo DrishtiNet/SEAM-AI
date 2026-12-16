@@ -27,6 +27,38 @@ fn route(rows: &[&str]) -> Task {
     act(classify(&words, 1200, 720)).task
 }
 
+#[test]
+fn split_diagnostic_colon_preserves_matching_and_recency() {
+    for (bad, corrected) in [
+        ("statsu", "status"),
+        ("sattus", "status"),
+        ("remtoe", "remote"),
+    ] {
+        let prompt = format!("PS C:\\Demo Workspace> git {bad}");
+        let diagnostic = format!("git : '{bad}' is not a git command. See 'git --help'.");
+        assert!(matches!(
+            route(&[&prompt, &diagnostic, r"PS C:\Demo Workspace>"]),
+            Task::Terminal { command, .. } if command == format!("git {corrected}")
+        ));
+        for trailing in [r"PS C:\Demo Workspace> git version", "$ git log"] {
+            assert!(matches!(
+                route(&[&prompt, &diagnostic, trailing]),
+                Task::Unknown { .. }
+            ));
+        }
+    }
+    for incompatible in ["$ git remote -v", "$ git haed", "$ git statsu && echo ok"] {
+        assert!(matches!(
+            route(&[incompatible, "git : 'statsu' is not a git command."]),
+            Task::Unknown { .. }
+        ));
+    }
+    assert!(matches!(
+        route(&["$ git statsu", "git : 'statsu' is not"]),
+        Task::Unknown { .. }
+    ));
+}
+
 const ERROR: &str = "git: 'brahch' is not a git command.";
 const PS: &str = r"PS C:\work> git brahch";
 const SPLIT: &str = "sam@desk % git versoin";
