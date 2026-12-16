@@ -33,7 +33,7 @@ sudo apt-get install build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-d
   gstreamer1.0-pipewire libtesseract5
 ~~~
 
-See [window permissions](docs/window-capture.md), [Wayland setup](docs/wayland.md) and [OCR assets and licenses](docs/ocr.md). Linux packaging does not install a desktop portal backend. There is no installer-time WebView2 download in Seam. Windows bundles require a separately provisioned native OCR runtime; they are **not standalone**.
+See [window permissions](docs/window-capture.md), [Wayland setup](docs/wayland.md) and [OCR assets and licenses](docs/ocr.md). Linux packaging does not install a desktop portal backend. There is no installer-time WebView2 download in Seam. Windows bundles require a separately provisioned native OCR runtime; they are **not standalone**. Use the [Windows offline installation check](docs/windows-offline.md) to stage and verify those prerequisites before the native demo.
 
 ## Commands
 
