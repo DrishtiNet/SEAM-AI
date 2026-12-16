@@ -13,7 +13,8 @@ pub fn build() {
             cc::Build::new()
                 .cpp(true)
                 .file("native/window.cpp")
-                .flag("/std:c++17")
+                // Use standard coroutines in the SDK C++/WinRT headers.
+                .flag("/std:c++20")
                 .flag("/EHsc")
                 .flag("/utf-8")
                 .compile("seam_window");

@@ -68,6 +68,10 @@ The separate [routing regression set](../crates/seam-core/tests/heldout.rs) uses
 | History only | Unknown | Unknown | 147 |
 | Low-confidence table | Unknown | Unknown | 11 |
 
+## Hosted CI follow-up
+
+The initial Windows x64 job ([`153262810675`](https://github.com/DrishtiNet/SEAM-AI/actions/runs/49751205324/job/153262810675)) reached the native bridge build and failed: the SDK’s C++/WinRT headers pulled in the experimental coroutine header with `/std:c++17`, which MSVC rejects with STL1011. The Windows bridge now selects `/std:c++20` for standard coroutine support. This changes the build mode only; the C ABI, permissions and capture behavior are unchanged. Rerun hosted Windows packaging before marking it build-verified. Runtime permission and capture checks still need real hardware.
+
 ## Review notes and limits
 
 - Fixed doubled OCR quote recognition without relaxing diagnostic matching, ignored later bare prompts while rejecting stale commands, and excluded an aligned page footer from numeric rows. Corrected approval-time rounding, repeated same-kind presentation acknowledgement and no-clobber handling. Reran the failed regressions. Rebuilt the final bundle after these fixes.

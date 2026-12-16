@@ -19,7 +19,7 @@ Use **Rust 1.95.0** with rustfmt and Clippy, **Node 22.22.3**, **npm 10.9.8** an
 
 | Target | Toolchain and offline prerequisites | Status |
 | --- | --- | --- |
-| Windows 10 1903+ x64 | Current MSVC Desktop C++, recent Windows SDK with C++/WinRT, D3D11, installed WebView2 Evergreen runtime. Supply the trusted Tesseract 5 DLL **and its dependencies beside the executable**. | Source adapter; native build and live checks pending |
+| Windows 10 1903+ x64 | Current MSVC Desktop C++ with C++20, recent Windows SDK with C++/WinRT, D3D11, installed WebView2 Evergreen runtime. Supply the trusted Tesseract 5 DLL **and its dependencies beside the executable**. | Source adapter; native build and live checks pending |
 | macOS 14+ arm64 / x86_64 | Xcode Command Line Tools, macOS 14+ SDK, built-in WebKit, Tesseract 5 via Homebrew. Set MACOSX_DEPLOYMENT_TARGET=14.0. | Apple silicon native tests; Intel and live authorization pending |
 | Linux X11 | GTK3, WebKitGTK 4.1, GStreamer, system Tesseract 5, local X11 display and EWMH window manager with active window and PID metadata. | Isolated adapter tests; desktop pending |
 | Linux Wayland | Same plus D-Bus, XDG Desktop Portal backend, PipeWire + GStreamer PipeWire plugin. | Isolated adapter tests; real portal pending |
