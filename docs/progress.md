@@ -106,3 +106,16 @@ preview. The Linux desktop keeps an unavailable fallback; a Linux test-only
 library/model smoke processed synthetic silence. Windows/macOS speech capture
 and permissions were not tested. No voice execution or approval, model assets
 or GitHub publication. See [Phase 03 architecture](voice-architecture.md#phase-03-implementation).
+
+## Offline voice review branch — Phase 04
+
+On 2026-12-16, the exact Phase 03 base `2a401fb` was independently audited and
+the Debian x86-64 cloud baseline reproduced: 49 regular Tauri, 22 core, 3
+regular OCR, 13 frontend and 18 Python tests passed. A separate Linux Vosk
+synthetic-silence test passed in a fresh network namespace, both optional OCR
+tests passed, and selected TTS/STT cases passed five repetitions. SDK builds,
+permissions, microphone behavior and real playback/transcription are **not
+verified** on Windows or macOS for this stack. See the [Phase 04 QA report](voice-phase-4-qa-report.md),
+[native setup protocol](voice-platform-setup.md), [Phase 05 prompt](voice-phase-5-native-integration-prompt.md)
+and [unpublished PR draft](voice-phase-4-pr-draft.md). No production behavior
+or dependencies changed; no push, merge, actual PR or Phase 05 execution.

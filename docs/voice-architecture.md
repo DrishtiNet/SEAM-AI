@@ -135,7 +135,7 @@ workflow. Do not fall back to network recognition.
 | 01 | Namespace, typed default-off settings, contracts and architecture tests | Implemented |
 | 02 | Local speech backend, post-ack queueing and dismissal integration | See Phase 02 implementation below |
 | 03 | Explicit push-to-talk, local recognizer/model selection and RAM-only audio | See Phase 03 implementation below |
-| 04 | Broader cloud tests, setup notes, handoff prompt and draft PR | Not started |
+| 04 | Broader cloud tests, setup notes, handoff prompt and draft PR | [Cloud QA and local handoff complete](voice-phase-4-qa-report.md); no publication |
 | 05 | Native integration and actual-device acceptance | Not started |
 
 Not verified by architecture tests: audio playback, a working recognizer or
@@ -406,3 +406,15 @@ verification of the whole app. **Not verified:** Windows or macOS SDK builds,
 native permissions/device behavior, actual microphone capture, OS audio
 teardown, real speech quality, app offline traffic and end-to-end latency.
 Broader native setup/QA/PR are Phase 04; device acceptance is Phase 05.
+
+## Phase 04 audit and native handoff
+
+The [QA report](voice-phase-4-qa-report.md) independently reproduced the
+cloud-test baseline without changing the runtime. The one lazy STT application
+worker owns stream lifetime and inference; the native callback only feeds its
+bounded buffer. The three-second application limit is not an OS-level device
+teardown deadline. The existing Tauri bundle does not include STT resources;
+an unprovisioned install will show the feature as unavailable. See the [native
+setup protocol](voice-platform-setup.md) for lab staging and evidence to collect.
+The [Phase 05 prompt](voice-phase-5-native-integration-prompt.md) and [local PR
+draft](voice-phase-4-pr-draft.md) were prepared, not executed or published.
