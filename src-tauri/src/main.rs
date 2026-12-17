@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod platform;
+pub mod voice;
 
 use arboard::Clipboard;
 use rfd::{FileDialog, MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
@@ -10,6 +11,7 @@ use serde::Serialize;
 use std::{
     fs::OpenOptions,
     io::Write,
+    num::NonZeroU64,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -19,6 +21,12 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+use voice::{
+    contracts::{OfflineSpeechOutput, SpeechId},
+    controller::{Snapshot as VoiceSnapshot, Voice},
+    stt::{Snapshot as SttSnapshot, Stt},
+};
 
 const IS_MAC: bool = cfg!(target_os = "macos");
 #[derive(Clone, Serialize)]
@@ -37,6 +45,10 @@ struct Engine {
     clipboard: Mutex<Option<Clipboard>>,
     held: AtomicBool,
     confirming: AtomicBool,
+    voice: Arc<Voice>,
+    stt: Stt,
+    voice_exiting: AtomicBool,
+    voice_exit_allowed: AtomicBool,
 }
 type Shared = Arc<Engine>;
 #[tauri::command]
@@ -72,22 +84,127 @@ fn configure(app: &AppHandle, key: &str) -> Result<(), &'static str> {
 fn remap(app: AppHandle, key: String) -> Result<(), &'static str> {
     configure(&app, &key)
 }
+fn clear_for_exit(engine: &Engine) {
+    let mut session = engine.session.lock().unwrap();
+    engine.stt.shutdown();
+    engine.voice.shutdown();
+    session.clear();
+}
+
+fn finish_exit(app: &AppHandle) {
+    let engine = app.state::<Shared>();
+    clear_for_exit(&engine);
+    if !engine.voice.worker_running() && !engine.stt.worker_running() {
+        engine.voice_exit_allowed.store(true, Ordering::Release);
+        app.exit(0);
+        return;
+    }
+    if engine.voice_exiting.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let handle = app.clone();
+    if thread::Builder::new()
+        .name("seam-voice-exit".into())
+        .spawn(move || {
+            let engine = handle.state::<Shared>();
+            let stop = Instant::now() + Duration::from_millis(300);
+            let _ = engine
+                .stt
+                .wait_for_exit(stop.saturating_duration_since(Instant::now()));
+            let _ = engine
+                .voice
+                .wait_for_exit(stop.saturating_duration_since(Instant::now()));
+            engine.voice_exit_allowed.store(true, Ordering::Release);
+            handle.exit(0);
+        })
+        .is_err()
+    {
+        engine.voice_exit_allowed.store(true, Ordering::Release);
+        app.exit(0);
+    }
+}
+
 #[tauri::command]
 fn quit(app: AppHandle) {
-    app.state::<Shared>().session.lock().unwrap().clear();
-    app.exit(0)
+    finish_exit(&app);
 }
 #[tauri::command]
 fn dismiss(engine: State<'_, Shared>, id: u64) {
+    engine.stt.cancel(None);
     let mut s = engine.session.lock().unwrap();
     if s.id() == Some(id) {
+        if let Some(id) = NonZeroU64::new(id) {
+            engine.voice.cancel(SpeechId(id));
+        }
         s.clear()
     }
 }
 #[tauri::command]
 fn presented(engine: State<'_, Shared>, id: u64) -> Option<Times> {
-    engine.session.lock().unwrap().presented(id, Instant::now())
+    voice::presentation::acknowledge(&engine.session, &*engine.voice, id, Instant::now)
 }
+
+#[tauri::command]
+fn voice_status(engine: State<'_, Shared>) -> VoiceSnapshot {
+    engine.voice.snapshot()
+}
+
+#[tauri::command]
+fn set_voice(app: AppHandle, engine: State<'_, Shared>, enabled: bool) -> VoiceSnapshot {
+    engine.voice.set_enabled(
+        enabled,
+        Box::new(move |status| {
+            let _ = app.emit_to("main", "voice-status", status);
+        }),
+    )
+}
+
+#[tauri::command]
+fn stt_status(engine: State<'_, Shared>) -> SttSnapshot {
+    engine.stt.snapshot()
+}
+
+#[tauri::command]
+fn set_stt(app: AppHandle, engine: State<'_, Shared>, enabled: bool) -> SttSnapshot {
+    let resources = if enabled {
+        app.path().resource_dir().ok()
+    } else {
+        None
+    };
+    engine.stt.set_enabled(enabled, resources, move |status| {
+        let _ = app.emit_to("main", "stt-status", status);
+    })
+}
+
+#[tauri::command]
+fn ptt_press(
+    window: tauri::WebviewWindow,
+    engine: State<'_, Shared>,
+    id: u32,
+    expected: Option<u64>,
+) -> SttSnapshot {
+    let Ok(session) = engine.session.lock() else {
+        return engine.stt.snapshot();
+    };
+    if window.label() != "main" || !window.is_focused().unwrap_or(false) || session.id() != expected
+    {
+        engine.stt.cancel(Some(id));
+        return engine.stt.snapshot();
+    }
+    engine.stt.press(id)
+}
+
+#[tauri::command]
+fn ptt_release(engine: State<'_, Shared>, id: u32) -> SttSnapshot {
+    engine.stt.release(id)
+}
+
+#[tauri::command]
+fn ptt_cancel(engine: State<'_, Shared>, id: Option<u32>) -> SttSnapshot {
+    engine.stt.cancel(id);
+    engine.stt.snapshot()
+}
+
 #[tauri::command]
 fn revise(
     engine: State<'_, Shared>,
@@ -119,6 +236,10 @@ fn fail(app: &AppHandle, id: u64, fault: Fault) {
     if s.id() != Some(id) {
         return;
     }
+    e.stt.cancel(None);
+    if let Some(id) = NonZeroU64::new(id) {
+        e.voice.cancel(SpeechId(id));
+    }
     s.clear();
     drop(s);
     let _ = app.emit_to("main", "fault", (id, fault));
@@ -130,7 +251,15 @@ fn begin(app: &AppHandle, manual: bool) {
     if e.confirming.load(Ordering::Acquire) {
         return;
     }
-    let job = e.session.lock().unwrap().begin(start);
+    let job = {
+        let mut session = e.session.lock().unwrap();
+        e.stt.cancel(None);
+        let job = session.begin(start);
+        if let Some(id) = NonZeroU64::new(job.id) {
+            e.voice.new_review(id, job.deadline());
+        }
+        job
+    };
     let id = job.id;
     let delayed = manual && !platform::wayland();
     let source = if delayed {
@@ -343,6 +472,7 @@ async fn confirm(
         .map_err(|_| "System review failed.")?
 }
 fn main() {
+    let voice = Arc::new(Voice::new(voice::native::open));
     let engine = Arc::new(Engine {
         session: Mutex::new(Session::default()),
         settings: Mutex::new(Settings {
@@ -357,6 +487,10 @@ fn main() {
         clipboard: Mutex::new(None),
         held: AtomicBool::new(false),
         confirming: AtomicBool::new(false),
+        stt: Stt::new(Arc::clone(&voice)),
+        voice,
+        voice_exiting: AtomicBool::new(false),
+        voice_exit_allowed: AtomicBool::new(false),
     });
     let mut builder = tauri::Builder::default().manage(engine.clone());
     if !platform::wayland() {
@@ -402,21 +536,54 @@ fn main() {
             Ok(())
         })
         .on_window_event(|win, event| {
-            if matches!(
-                event,
-                WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed
-            ) {
-                win.state::<Shared>().session.lock().unwrap().clear()
+            let engine = win.state::<Shared>();
+            match event {
+                WindowEvent::CloseRequested { api, .. } => {
+                    if !engine.voice_exit_allowed.load(Ordering::Acquire)
+                        && (engine.voice.worker_running() || engine.stt.worker_running())
+                    {
+                        api.prevent_close();
+                        finish_exit(win.app_handle());
+                    } else {
+                        clear_for_exit(&engine);
+                    }
+                }
+                WindowEvent::Destroyed => clear_for_exit(&engine),
+                WindowEvent::Focused(false) => engine.stt.cancel(None),
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
-            settings, quit, manual, dismiss, presented, revise, confirm, remap
+            settings,
+            quit,
+            manual,
+            dismiss,
+            presented,
+            revise,
+            confirm,
+            remap,
+            voice_status,
+            set_voice,
+            stt_status,
+            set_stt,
+            ptt_press,
+            ptt_release,
+            ptt_cancel
         ])
         .build(tauri::generate_context!())
         .expect("Seam could not start")
         .run(|app, event| {
+            let engine = app.state::<Shared>();
+            if let tauri::RunEvent::ExitRequested { api, .. } = &event {
+                if !engine.voice_exit_allowed.load(Ordering::Acquire)
+                    && (engine.voice.worker_running() || engine.stt.worker_running())
+                {
+                    api.prevent_exit();
+                    finish_exit(app);
+                }
+            }
             if matches!(event, tauri::RunEvent::Exit) {
-                app.state::<Shared>().session.lock().unwrap().clear();
+                clear_for_exit(&engine);
                 if platform::wayland() {
                     platform::unbind_portal(app)
                 } else {

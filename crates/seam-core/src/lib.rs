@@ -116,6 +116,14 @@ pub enum Task {
         reason: String,
     },
 }
+/// Payload-free result category for feedback after the first presentation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReviewKind {
+    Terminal,
+    Table,
+    Reply,
+    Unknown,
+}
 #[derive(Clone, Debug, Serialize)]
 pub struct Review {
     pub task: Task,
@@ -167,6 +175,9 @@ pub struct Job {
     pub start: Instant,
 }
 impl Job {
+    pub fn deadline(&self) -> Instant {
+        self.cancel.expires
+    }
     pub fn elapsed(&self) -> u64 {
         millis(self.start.elapsed())
     }
@@ -271,6 +282,23 @@ impl Session {
                 .saturating_sub(t.capture + t.ocr + t.routing + t.action);
         }
         Some(*t)
+    }
+    /// Keep the existing presentation timing and surface only the category
+    /// of a first valid acknowledgement, never any part of the result payload.
+    pub fn acknowledge(&mut self, id: u64, now: Instant) -> Option<(Times, Option<ReviewKind>)> {
+        let first = self.shown.is_none();
+        let timing = self.presented(id, now)?;
+        let kind = if first {
+            self.result.as_ref().map(|review| match &review.task {
+                Task::Terminal { .. } => ReviewKind::Terminal,
+                Task::Table { .. } => ReviewKind::Table,
+                Task::Reply { .. } => ReviewKind::Reply,
+                Task::Unknown { .. } => ReviewKind::Unknown,
+            })
+        } else {
+            None
+        };
+        Some((timing, kind))
     }
     pub fn edit(
         &mut self,

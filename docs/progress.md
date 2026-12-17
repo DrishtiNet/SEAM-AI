@@ -89,3 +89,33 @@ On Apple silicon, feature revision `6a98df8` built and passed the synthetic suit
 - The session expires after 120 seconds. Cancellation is cooperative: an in-flight native operation or system dialog may remain until return or dismissal. A late confirmation cannot authorize a write. No claim of secure erasure from OS memory, swap or crash logs.
 - A user-selected path may be mounted or synchronized even if it looks local. Clipboard history and other applications can also retain approved output. Use a disposable local folder and disable syncing for verification. Save creates a new file only; a failed storage device can leave a partial new file.
 - macOS builds use an unstripped release profile with debug information for build dependencies to avoid a native linker failure during compilation. No runtime download is required for the English data. The native library is an offline prerequisite, not embedded. Local Rust builds may include compiler source paths. Before distributing test artifacts, remap build roots and the Rust sysroot with RUSTFLAGS, strip symbols on the final package (not during proc macro compilation) and inspect the ZIP.
+
+## Offline voice review branch — Phase 02 only
+
+The isolated Phase 02 work extends the Phase 01 foundation with default-off
+TTS, a bounded worker and presentation-aware feedback. See the
+[voice architecture and limitations](voice-architecture.md#phase-02-implementation).
+It is not merged into main. Windows/macOS native speech playback and timing
+remain unverified. No STT or voice approval was added.
+
+## Offline voice review branch — Phase 03 only
+
+The local Phase 03 branch preserves the Phase 02 revision and adds optional
+hold-to-talk STT, bounded RAM audio, local pinned Vosk and a private text-only
+preview. The Linux desktop keeps an unavailable fallback; a Linux test-only
+library/model smoke processed synthetic silence. Windows/macOS speech capture
+and permissions were not tested. No voice execution or approval, model assets
+or GitHub publication. See [Phase 03 architecture](voice-architecture.md#phase-03-implementation).
+
+## Offline voice review branch — Phase 04
+
+On 2026-12-16, the exact Phase 03 base `2a401fb` was independently audited and
+the Debian x86-64 cloud baseline reproduced: 49 regular Tauri, 22 core, 3
+regular OCR, 13 frontend and 18 Python tests passed. A separate Linux Vosk
+synthetic-silence test passed in a fresh network namespace, both optional OCR
+tests passed, and selected TTS/STT cases passed five repetitions. SDK builds,
+permissions, microphone behavior and real playback/transcription are **not
+verified** on Windows or macOS for this stack. See the [Phase 04 QA report](voice-phase-4-qa-report.md),
+[native setup protocol](voice-platform-setup.md), [Phase 05 prompt](voice-phase-5-native-integration-prompt.md)
+and [unpublished PR draft](voice-phase-4-pr-draft.md). No production behavior
+or dependencies changed; no push, merge, actual PR or Phase 05 execution.
