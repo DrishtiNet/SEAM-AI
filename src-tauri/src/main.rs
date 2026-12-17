@@ -221,7 +221,7 @@ fn revise(
 }
 #[tauri::command]
 fn manual(app: AppHandle) {
-    begin(&app, true)
+    begin_manual(&app)
 }
 fn reveal(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -245,7 +245,13 @@ fn fail(app: &AppHandle, id: u64, fault: Fault) {
     let _ = app.emit_to("main", "fault", (id, fault));
     reveal(app)
 }
-fn begin(app: &AppHandle, manual: bool) {
+fn begin(app: &AppHandle) {
+    begin_with_mode(app, false)
+}
+fn begin_manual(app: &AppHandle) {
+    begin_with_mode(app, true)
+}
+fn begin_with_mode(app: &AppHandle, manual: bool) {
     let start = Instant::now();
     let e = app.state::<Shared>();
     if e.confirming.load(Ordering::Acquire) {
@@ -501,7 +507,7 @@ fn main() {
                     match event.state() {
                         ShortcutState::Pressed => {
                             if !e.held.swap(true, Ordering::AcqRel) {
-                                begin(app, false)
+                                begin(app)
                             }
                         }
                         ShortcutState::Released => e.held.store(false, Ordering::Release),
